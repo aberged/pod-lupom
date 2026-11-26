@@ -1,6 +1,6 @@
 {
   "dana": 120,
-  "pauzaIzmeduTeritorijaSekundi": 8,
+  "pauzaIzmeduZahtevaSekundi": 60,
   "teritorije": [
     {
       "slug": "novi-sad",

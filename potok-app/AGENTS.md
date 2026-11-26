@@ -57,11 +57,13 @@ Kršenje ovih pravila obično prolazi `npm run dev`, pa i `npm run build`, a apl
 
 ## Aplikacija
 
-Pod lupom: građanski pregled javnih nabavki. Čita JSON koji sakupljač (`../sakupljac`) objavljuje na GitHub Pages i prikazuje signale rizika, rokove, linkove ka Portalu javnih nabavki i nacrte dopisa.
+Pod lupom: građanski pregled javnih nabavki. Čita JSON koji sakupljač (`../sakupljac`) objavljuje na GitHub Pages, postupke i ugovore iz Registra ugovora, i prikazuje signale rizika, rokove, linkove ka Portalu javnih nabavki i nacrte dopisa.
 
 - Izvor podataka je u konfiguraciji aplikacije: `config.data.podLupom = {url}`, adresa jednog `data/<slug>.json`. Postavlja ga urednik (`saveConfig`). `getConfig` radi samo za članove grupe: gost i nečlan dobijaju `not_a_member`, pa za njih važi adresa iz `data-izvor` na `#pl` u `index.html`. Ona važi i za članove dok konfiguracija nema adresu.
 - Aplikacija ne upisuje vrednosti i ne pokreće procese.
 - Praćeni naručioci, filter „Samo teritorija i moji naručioci“ i podaci za dopise stoje u `localStorage` (`podlupom.potok.v1`), samo za tog gledaoca.
-- Pretraga i filteri na Pregledu (`F`) važe za sve iz istih redova (`filtered`): zbirne vrednosti, „Najveći naručioci“, „Vrste postupaka“, tabelu i karticu „Rokovi“.
-- Oblik fajla: `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, url, ukupnoNaPortalu, zastarelo, greska}, rows: [polja tabele „Postupci“ sa Portala]}`.
-- U dev-u `public/test/data/` služi kao lažni izvor: u podešavanju upiši `http://localhost:5173/test/`.
+- Pregled ima prekidač Postupci / Ugovori (`KIND`). Ugovori se učitavaju tek kad ih neko otvori, iz fajla koji postupci navode u `meta.ugovori` (putanja relativna prema fajlu postupaka). Prekidač se ne vidi ako `meta.ugovori` nema ili je uvezen fajl.
+- Pretraga i filteri na Pregledu važe za sve iz istih redova (`filtered`): zbirne vrednosti, dva spiska „Najveći…“ i tabelu. Postupci i ugovori imaju odvojene filtere (`FP`, `FC`; `F` je trenutni), a kartica „Rokovi“ uvek koristi postupke i `FP`.
+- Fajl postupaka: `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, url, ukupnoNaPortalu, zastarelo, greska, ugovori}, rows: [polja tabele „Postupci“ sa Portala]}`.
+- Fajl ugovora (`<slug>-ugovori.json`): `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, sinhronizovano, popunjeno, narucilaca, osnovi: {id: tekst}, zastarelo, greska}, rows: [polja Registra ugovora]}`. U Registru je `Id` ugovor, a postupak je `TenderId` (0 kod izuzeća); izuzeće ima `ExemptionLegalBaseId`. Pragovi za izuzeća ispod praga su u `BELOW`, po id-u pravnog osnova sa Portala (142 = čl. 27 tač. 1, 162 = čl. 27 tač. 3).
+- U dev-u `public/test/data/` služi kao lažni izvor: u podešavanju upiši `http://localhost:5173/test/`. `novi-sad-ugovori.json` ima po jedan izmišljen primer za svaki signal ugovora.

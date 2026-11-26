@@ -27,6 +27,10 @@
 
     <section class="pl-view" id="v-pregled">
       <div id="pl-setup"></div>
+      <div class="pl-kind" id="pl-kind" role="group" aria-label="Podaci" hidden>
+        <button type="button" data-kind="p" aria-pressed="true">Postupci</button>
+        <button type="button" data-kind="c" aria-pressed="false">Ugovori</button>
+      </div>
       <div id="pl-banner"></div>
       <div class="pl-fbox" id="pl-flt" hidden>
         <div class="pl-filters">
@@ -115,8 +119,9 @@
         <div>
           <h3>Odakle su podaci</h3>
           <ul>
-            <li>Sakupljač jednom dnevno otvara javnu pretragu „Postupci“ na Portalu javnih nabavki i preuzima njen JSON izvoz. To nisu zvanični otvoreni podaci; uvek proveri na Portalu.</li>
-            <li>Broj ponuda, cene po stavkama i izvršenje ugovora nisu u tim podacima.</li>
+            <li>Sakupljač jednom dnevno otvara javne pretrage „Postupci“ i „Registar ugovora“ na Portalu javnih nabavki i preuzima njihov JSON izvoz. To nisu zvanični otvoreni podaci; uvek proveri na Portalu.</li>
+            <li>Ugovori pripadaju teritoriji po sedištu naručioca. Tu su i ugovori zaključeni bez postupka (izuzeća), a realizovano je onoliko koliko je naručilac uneo u Registar.</li>
+            <li>Broj ponuda i cene po stavkama nisu u tim podacima.</li>
             <li>Dani roka računaju se od datuma objave; zakon ih računa od slanja na objavljivanje (obično 0–1 dan razlike).</li>
           </ul>
         </div>

@@ -41,6 +41,10 @@
 .pl-tabs button { flex: none; font: inherit; font-weight: 600; font-size: 14px; border: 0; background: none; color: var(--mut); padding: 8px 12px; border-radius: 8px; cursor: pointer; min-height: 40px; }
 .pl-tabs button[aria-current="page"] { background: var(--vio); color: var(--onv); }
 .pl-view { display: none; } .pl-view.on { display: block; }
+.pl-kind { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--lil); margin: 0 0 14px; }
+.pl-kind[hidden] { display: none; }
+.pl-kind button { font: inherit; font-weight: 600; font-size: 14px; border: 0; background: none; color: var(--mut); padding: 7px 16px; border-radius: 8px; cursor: pointer; min-height: 38px; }
+.pl-kind button[aria-pressed="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .14); }
 .pl-head { display: flex; justify-content: space-between; align-items: end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .pl-hint { font-size: 13px; color: var(--mut); }
 .pl-f { display: block; font-size: 13px; font-weight: 600; color: var(--mut); }
@@ -83,6 +87,7 @@
 .pl-sg { display: inline-block; font-size: 11.5px; font-weight: 700; border-radius: 6px; padding: 2px 7px; margin: 3px 4px 0 0; white-space: nowrap; }
 .pl-sg.l3 { background: var(--redB); color: var(--red); } .pl-sg.l2 { background: var(--orgB); color: var(--org); } .pl-sg.l1 { background: var(--gryB); color: var(--mut); }
 .pl-sg.nov { background: var(--vio); color: var(--onv); }
+.pl-sg.out { border: 1px solid var(--line); color: var(--mut); padding: 1px 6px; }
 .pl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 3px; background: var(--mut); }
 .pl-dot.l3 { background: var(--red); } .pl-dot.l2 { background: var(--org); }
 .pl-more { display: flex; justify-content: center; margin: 14px 0; }

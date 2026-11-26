@@ -22,14 +22,20 @@ type Row = {
   ct: 'W' | 'G' | 'S' | null; pt: number | null; ptxt: string; pub: Date | null; nuts: string; deadline: Date | null;
   st: number | null; complaint: boolean; legal: string; place: string;
   lot: string; no: string; cdate: Date | null; pib: string; supplier: string; final: number | null;
+  // contract register only: status, paid so far, value with VAT, currency, exemption legal base, framework agreement, buyer's PIB
+  cst: number | null; paid: number | null; vat: number | null; cur: number | null; exb: number | null; fa: string; capib: string;
+  terr: boolean; // the collector already chose it by the buyer's seat
   sig: Sig[]; lvl: number; mine: boolean; fresh: boolean;
 };
 type Meta = {
   slug?: string; naziv?: string; oblast?: string; mesta?: string[]; od?: string; preuzeto?: string;
   url?: string; ukupnoNaPortalu?: number; zastarelo?: boolean; greska?: string;
+  ugovori?: string; // procedures: the contracts file, relative to this one
+  // contracts: history filled, exemption legal bases by id, authorities seated in the territory
+  popunjeno?: boolean; osnovi?: Record<string, string>; narucilaca?: number;
 };
 type Dataset = { kind: 'p' | 'c'; rows: Row[]; meta: Meta; label: string; fromFile: boolean };
-type IndexEntry = { slug: string; naziv: string; file: string; count: number; preuzeto: string | null; ok: boolean };
+type IndexEntry = { slug: string; naziv: string; file: string; count: number; preuzeto: string | null; ok: boolean; ugovori?: { count: number } };
 type Prefs = { buyers: string[]; onlyMine: boolean; me: Record<string, string>; seen: Record<string, string> };
 
 /* ---------- helpers ---------- */
@@ -54,6 +60,12 @@ const norm = (s: unknown) => lat(s).toLowerCase().replace(/đ/g, 'dj').normalize
 const nkey = (s: string) => norm(s).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const nf = new Intl.NumberFormat('sr-Latn-RS', { maximumFractionDigits: 0 });
 const din = (v: number | null) => (v == null ? '—' : nf.format(v) + ' din');
+const CUR: Record<number, string> = { 2: 'EUR', 3: 'USD', 4: 'GBP', 5: 'RUB', 6: 'CNY', 7: 'JPY', 8: 'CHF' };
+const rsd = (r: Row) => !r.cur || r.cur === 1;
+const money = (v: number | null, r: Row) => (rsd(r) ? din(v) : v == null ? '—' : `${nf.format(v)} ${CUR[r.cur!] || ''}`.trim());
+// A contract's value for totals: contracts in other currencies stay out of the dinar sums.
+const cval = (r: Row) => (rsd(r) ? r.final || r.value || 0 : 0);
+const pct = (p: number) => (p * 100).toFixed(1).replace('.', ',') + '%';
 const big = (v: number) => (v >= 1e9 ? (v / 1e9).toFixed(2).replace('.', ',') + ' mlrd' : v >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' mil.' : nf.format(v));
 const dd = (d: Date | null) => (d ? d.toLocaleDateString('sr-Latn-RS', { day: 'numeric', month: 'numeric', year: 'numeric' }) : '—');
 const hm = (d: Date) => d.toLocaleTimeString('sr-Latn-RS', { hour: '2-digit', minute: '2-digit' });
@@ -105,21 +117,30 @@ const savePrefs = () => { try { localStorage.setItem(LS, JSON.stringify(P)); } c
 const PORTAL = 'https://jnportal.ujn.gov.rs/';
 const PT: Record<number, string> = { 1: 'Otvoreni postupak', 2: 'Restriktivni postupak', 3: 'Konkurentni postupak sa pregovaranjem', 4: 'Konkurentni dijalog', 5: 'Partnerstvo za inovacije', 6: 'Pregovarački bez objavljivanja javnog poziva', 7: 'Pregovarački sa objavljivanjem javnog poziva', 11: 'Nabavka izuzeta od ZJN', 18: 'Restriktivni (informativno obaveštenje)', 19: 'Pregovarački (informativno obaveštenje)', 20: 'Otvoreni konkurs za dizajn', 21: 'Restriktivni konkurs za dizajn', 25: 'Sistem kvalifikacije', 26: 'Usluge iz Priloga 1.B', 27: 'Izmena ugovora po starom ZJN', 29: 'Ispod praga – mikro nabavke', 70: 'Istraživanje tržišta' };
 const ST: Record<number, string> = { 1: 'U pripremi', 2: 'Objavljen', 3: 'Otvorene ponude', 4: 'Suspendovan (zaštita prava)', 5: 'Obustavljen', 6: 'Završen', 7: 'Poslati pozivi', 8: 'Poništen', 9: 'Odustanak' };
+const CST: Record<number, string> = { 1: 'U pripremi', 2: 'Zaključen', 3: 'Izmenjen', 4: 'Izvršen', 5: 'Raskinut', 6: 'Poništen', 7: 'Jednostrano otkazan', 8: 'Nije realizovan' };
 const CTN = { W: 'Radovi', G: 'Dobra', S: 'Usluge' } as const;
+// Field names of the portal's exports: "Postupci", "Ugovori" and the contract register ("Registar ugovora").
 const ALIAS: Record<string, string[]> = {
-  id: ['Id', 'TenderId'], ca: ['CAId'], buyer: ['BusinessEntityName', 'ContractingBody', 'OfficialName', 'Naručilac'],
+  id: ['Id', 'TenderId'], tid: ['TenderId'], ca: ['CAId', 'ContractCAId'], buyer: ['BusinessEntityName', 'ContractingBody', 'OfficialName', 'CAName', 'Naručilac'],
   name: ['Name', 'TenderName', 'Naziv nabavke', 'Naziv predmeta'], ref: ['ReferenceNumber', 'Ref. broj'],
-  ct: ['CODECOREContractTypeId', 'TypeContract', 'Vrsta predmeta'], pt: ['ProcedureTypeId', 'ProcedureType', 'Vrsta postupka'],
+  ct: ['CODECOREContractTypeId', 'TypeContract', 'ContractTypeId', 'Vrsta predmeta'], pt: ['ProcedureTypeId', 'ProcedureType', 'Vrsta postupka'],
   ptx: ['ProcedureType', 'Vrsta postupka'], cpv: ['CPVExtended', 'CPV', 'ЦПВ'],
-  value: ['EstimatedValue', 'EstimatedValueRaw', 'Proc. vrednost', 'LotContractedValue', 'Ug. vrednost'],
-  pub: ['NoticePublishDate', 'Datum objave'], nuts: ['Nuts', 'НСТЈ', 'NSTJ'], deadline: ['SubmissionDeadline', 'Rok za podnošenje'],
+  value: ['EstimatedValue', 'EstimatedValueRaw', 'Proc. vrednost', 'LotContractedValue', 'Ug. vrednost', 'InitialValue'],
+  pub: ['NoticePublishDate', 'Datum objave', 'InitialPublishTimestamp'], nuts: ['Nuts', 'НСТЈ', 'NSTJ'], deadline: ['SubmissionDeadline', 'Rok za podnošenje'],
   st: ['TenderStatusId', 'TenderStatus', 'Status'], complaint: ['ComplaintExists'], legal: ['NegotiatedProcedureLegalBaseArticle'],
   lot: ['LotInfo', 'Predmet / partija'], no: ['ContractNo', 'Ugovor br.'], cdate: ['ContractDate', 'Zaključen'],
-  pib: ['ContractorIDs', 'PIB'], supplier: ['ContractorsNames', 'Ugovorna strana'], final: ['FinalValue', 'Ug. vred. sa izmenama'],
+  pib: ['ContractorIDs', 'ContractorIdentificationNumber', 'PIB'], supplier: ['ContractorsNames', 'ContractorName', 'Ugovorna strana'],
+  final: ['FinalValue', 'TotalValue', 'Ug. vred. sa izmenama'],
+  cst: ['ContractStatusId'], paid: ['PayedAmount'], vat: ['TotalValueVat'], cur: ['TotalValueCurrencyId'], exb: ['ExemptionLegalBaseId'],
+  fa: ['FrameworkAgreementNo'], capib: ['CAIdentificationNumber'],
 };
 const AL: Record<string, string[]> = {};
 for (const k in ALIAS) AL[k] = ALIAS[k].map(nkey);
-const SIGLAB: Record<string, string> = { bez: 'Bez javnog poziva', rok: 'Rok za ponude', rep: 'Ponavljanje istog predmeta', prag: 'Tik ispod praga', praz: 'Rok preko praznika', zzp: 'Zahtev za zaštitu prava', obu: 'Obustavljen, poništen, odustanak', izm: 'Izmena ugovora', dom: 'Dominantan dobavljač' };
+// Exemptions for purchases below the thresholds where the law does not apply (čl. 27 ZJN), by the
+// portal's legal base id: [goods and services, works], in dinars without VAT.
+const BELOW: Record<number, [number, number, string]> = { 142: [1e6, 3e6, 'čl. 27 tač. 1 ZJN'], 162: [15e6, 15e6, 'čl. 27 tač. 3 ZJN'] };
+const isExempt = (r: Row) => r.exb != null || r.pt === 11;
+const SIGLAB: Record<string, string> = { bez: 'Bez javnog poziva', rok: 'Rok za ponude', rep: 'Ponavljanje istog predmeta', prag: 'Tik ispod praga', praz: 'Rok preko praznika', zzp: 'Zahtev za zaštitu prava', obu: 'Obustavljen, poništen, odustanak', izm: 'Izmena ugovora', dom: 'Dominantan dobavljač', izp: 'Izuzeće ispod praga, vrednost iznad', del: 'Deljenje kroz izuzeća', izu: 'Bez postupka, po izuzeću', rea: 'Realizovano više od ugovorenog' };
 const SIGINFO: [string, string, string, string][] = [
   ['Bez javnog poziva', 'Vrsta postupka je pregovarački bez objavljivanja javnog poziva.', 'Nema otvorene konkurencije; naručilac poziva koga želi.', 'čl. 61 ZJN'],
   ['Rok ispod minimuma / kratak rok', 'Dani od objave do roka za ponude u otvorenom postupku, prema vrednosti i vrsti predmeta.', 'Kratak rok odgovara onome ko je unapred znao za nabavku.', 'čl. 52 ZJN'],
@@ -128,8 +149,12 @@ const SIGINFO: [string, string, string, string][] = [
   ['Rok preko praznika', 'Rok za ponude obuhvata period od 30. decembra do 8. januara.', 'Manje ponuđača stigne da pripremi ponudu.', 'dobra praksa'],
   ['Zahtev za zaštitu prava', 'Postupak je suspendovan ili postoji podnet zahtev.', 'Neko od ponuđača smatra da su prekršena pravila.', 'čl. 211–214 ZJN'],
   ['Obustavljen, poništen, odustanak', 'Status postupka.', 'Ponavljana neuspela nadmetanja otvaraju put pregovaranju.', 'čl. 147, čl. 61 st. 8 ZJN'],
-  ['Izmena ugovora', 'Vrednost sa izmenama veća od ugovorene (izvoz tabele Ugovori).', 'Veliki aneksi povećavaju posao bez nadmetanja.', 'čl. 156–160 ZJN'],
+  ['Izmena ugovora', 'Vrednost sa izmenama veća od ugovorene (Registar ugovora ili izvoz tabele Ugovori).', 'Veliki aneksi povećavaju posao bez nadmetanja.', 'čl. 156–160 ZJN'],
   ['Dominantan dobavljač', 'Jedan dobavljač ima tri ili više ugovora i bar pola vrednosti kod istog naručioca.', 'Može ukazivati na slabu konkurenciju.', 'analitički pokazatelj'],
+  ['Izuzeće ispod praga, vrednost iznad', 'Ugovor bez postupka po osnovu za nabavke ispod praga, a vrednost nije ispod praga (1 mil. din za dobra i usluge, 3 mil. za radove, 15 mil. za društvene usluge).', 'Za veće nabavke postupak je obavezan.', 'čl. 27 ZJN'],
+  ['Deljenje kroz izuzeća', 'Tri ili više ugovora istog naručioca bez postupka, ispod praga, sa istim CPV kodom (prvih 5 cifara) u 90 dana, zajedno iznad praga.', 'Deljenjem nabavke na male delove izbegava se postupak.', 'ZJN, zabrana deljenja nabavke'],
+  ['Bez postupka, po izuzeću', 'Ugovor iznad praga zaključen po nekom drugom osnovu za izuzeće.', 'Izuzeća važe samo za tačno navedene slučajeve.', 'čl. 11–21 ZJN'],
+  ['Realizovano više od ugovorenog', 'Realizovano u Registru ugovora veće od ugovorene vrednosti sa PDV-om.', 'Plaćanje preko ugovorenog traži izmenu ugovora; može biti i greška u unosu.', 'čl. 156–160 ZJN'],
 ];
 const EU_GS = 25897730, EU_W = 648966653;
 
@@ -195,13 +220,15 @@ function followTerm(b: string) {
   return (q ? q[1] : s).trim();
 }
 
-function normalize(raw: Raw[]): { kind: 'p' | 'c'; rows: Row[] } {
-  if (!raw.length) return { kind: 'p', rows: [] };
+function normalize(raw: Raw[], empty: 'p' | 'c' = 'p'): { kind: 'p' | 'c'; rows: Row[] } {
+  if (!raw.length) return { kind: empty, rows: [] };
   const keymap: Record<string, string> = {};
   raw.slice(0, 30).forEach((r) => Object.keys(r).forEach((k) => { const n = nkey(k); if (!(n in keymap)) keymap[n] = k; }));
   const has = (k: string) => AL[k].some((a) => a in keymap);
   if (!has('buyer') || !has('name')) throw new Error('Ne prepoznajem kolone. Izvezi tabelu „Postupci“ ili „Ugovori“ sa Portala.');
   const kind = has('supplier') || has('final') ? 'c' : 'p';
+  // In the contract register `Id` is the contract's own id; the procedure is `TenderId` (0 for exemptions).
+  const reg = 'contractcaid' in keymap;
   const pick = (r: Raw, k: string): unknown => {
     for (const a of AL[k]) if (a in keymap && !isNull(r[keymap[a]])) return r[keymap[a]];
     return null;
@@ -209,13 +236,15 @@ function normalize(raw: Raw[]): { kind: 'p' | 'c'; rows: Row[] } {
   const rows = raw.map((r): Row => {
     const buyer = String(pick(r, 'buyer') ?? '').trim();
     return {
-      id: num(pick(r, 'id')), ca: num(pick(r, 'ca')), buyer, name: String(pick(r, 'name') ?? '').trim(),
+      id: reg ? num(pick(r, 'tid')) || null : num(pick(r, 'id')), ca: num(pick(r, 'ca')), buyer, name: String(pick(r, 'name') ?? '').trim(),
       ref: String(pick(r, 'ref') ?? ''), cpv: String(pick(r, 'cpv') ?? ''), value: num(pick(r, 'value')),
       ct: ctId(pick(r, 'ct')), pt: ptId(pick(r, 'pt')), ptxt: String(pick(r, 'ptx') ?? ''), pub: date(pick(r, 'pub')),
       nuts: String(pick(r, 'nuts') ?? ''), deadline: date(pick(r, 'deadline')), st: stId(pick(r, 'st')),
-      complaint: String(pick(r, 'complaint')) === 'true', legal: String(pick(r, 'legal') ?? ''), place: seat(buyer),
+      complaint: String(pick(r, 'complaint')) === 'true', legal: String(pick(r, 'legal') ?? ''), place: reg ? '' : seat(buyer),
       lot: String(pick(r, 'lot') ?? ''), no: String(pick(r, 'no') ?? ''), cdate: date(pick(r, 'cdate')),
       pib: String(pick(r, 'pib') ?? ''), supplier: String(pick(r, 'supplier') ?? ''), final: num(pick(r, 'final')),
+      cst: num(pick(r, 'cst')), paid: num(pick(r, 'paid')), vat: num(pick(r, 'vat')), cur: num(pick(r, 'cur')), exb: num(pick(r, 'exb')),
+      fa: String(pick(r, 'fa') ?? ''), capib: String(pick(r, 'capib') ?? ''), terr: false,
       sig: [], lvl: 0, mine: true, fresh: false,
     };
   });
@@ -289,18 +318,58 @@ function sigC(rows: Row[]) {
     (byBuyer[norm(r.buyer)] ||= []).push(r);
     if (r.value && r.final && r.final > r.value * 1.0001) {
       const p = (r.final - r.value) / r.value;
-      r.sig.push({ k: 'izm', l: p > 0.15 ? 3 : p > 0.1 ? 2 : 1, t: `Izmena ugovora +${(p * 100).toFixed(1).replace('.', ',')}%`, d: `Vrednost je povećana sa ${din(r.value)} na ${din(r.final)}. Bez novog postupka izmena obima je dozvoljena do 10% (dobra i usluge) odnosno 15% (radovi) i ispod 15 / 50 mil. din (čl. 160 ZJN); dodatne isporuke i nepredviđene okolnosti do 50% uz posebne uslove (čl. 157–158).` });
+      r.sig.push({ k: 'izm', l: p > 0.15 ? 3 : p > 0.1 ? 2 : 1, t: `Izmena ugovora +${pct(p)}`, d: `Vrednost je povećana sa ${money(r.value, r)} na ${money(r.final, r)}. Bez novog postupka izmena obima je dozvoljena do 10% (dobra i usluge) odnosno 15% (radovi) i ispod 15 / 50 mil. din (čl. 160 ZJN); dodatne isporuke i nepredviđene okolnosti do 50% uz posebne uslove (čl. 157–158).` });
+    }
+    // Buyers often enter the paid amount with VAT, so only more than the value with VAT counts.
+    const cap = r.vat || r.final || r.value;
+    if (r.paid && cap && r.paid > cap * 1.0001) {
+      const p = (r.paid - cap) / cap;
+      r.sig.push({ k: 'rea', l: p > 0.1 ? 2 : 1, t: `Realizovano +${pct(p)}`, d: `Prema Registru ugovora realizovano je ${money(r.paid, r)}, a ugovorena vrednost${r.vat ? ' sa PDV-om' : ''} je ${money(cap, r)}. Plaćanje preko ugovorenog traži izmenu ugovora (čl. 156–160 ZJN). Proveri da li je izmena objavljena ili je iznos pogrešno unet.` });
+    }
+    if (isExempt(r) && rsd(r)) {
+      const v = r.final || r.value || 0, b = r.exb != null ? BELOW[r.exb] : undefined;
+      if (b) {
+        const lim = r.ct === 'W' ? b[1] : b[0];
+        // Čl. 27 tač. 3: 15 mil. for public and 20 mil. for sectoral buyers, and the data does not say which.
+        if (v >= lim) r.sig.push({ k: 'izp', l: r.exb === 162 && v < 2e7 ? 2 : 3, t: 'Izuzeće ispod praga, vrednost iznad', d: `Ugovor je zaključen bez postupka, po osnovu za nabavke ispod praga (${b[2]}), a njegova vrednost je ${din(v)}, što nije ispod praga od ${din(lim)}${r.exb === 162 ? ' (20 mil. din za sektorske naručioce)' : ''}. Prag važi za procenjenu vrednost bez PDV-a, pa proveri kako je procenjena i da li je ugovor menjan.` });
+      } else if (v >= (r.ct === 'W' ? 3e6 : 1e6)) {
+        r.sig.push({ k: 'izu', l: 1, t: 'Bez postupka, po izuzeću', d: `Ugovor od ${din(v)} zaključen je bez postupka javne nabavke${r.exb != null ? '' : ' (nabavka izuzeta od ZJN)'}. Izuzeća iz čl. 11–21 ZJN važe samo za tačno navedene slučajeve; proveri da li osnov odgovara predmetu.` });
+      }
     }
   });
   Object.values(byBuyer).forEach((list) => {
-    const tot = list.reduce((a, r) => a + (r.final || r.value || 0), 0);
+    const tot = list.reduce((a, r) => a + cval(r), 0);
     if (!tot || list.length < 4) return;
     const bySup: Record<string, Row[]> = {};
     list.forEach((r) => { (bySup[norm(r.supplier)] ||= []).push(r); });
     Object.values(bySup).forEach((sl) => {
-      const v = sl.reduce((a, r) => a + (r.final || r.value || 0), 0), share = Math.round((v / tot) * 100);
+      const v = sl.reduce((a, r) => a + cval(r), 0), share = Math.round((v / tot) * 100);
       if (sl.length >= 3 && v / tot >= 0.5) sl.forEach((r) => r.sig.push({ k: 'dom', l: 2, t: `Dominantan dobavljač ${share}%`, d: `${lat(r.supplier)} ima ${sl.length} ugovora i ${share}% ukupne vrednosti ugovora ovog naručioca u ovim podacima.` }));
     });
+  });
+  splitSignals(rows);
+}
+// Below-threshold exemptions of one buyer for the same kind of purchase that add up past the
+// threshold within 90 days. The law counts the whole year, so 90 days is the lenient measure.
+function splitSignals(rows: Row[]) {
+  const g: Record<string, Row[]> = {};
+  rows.forEach((r) => {
+    const c = (r.cpv.match(/\d{5}/) || [])[0];
+    if (r.exb !== 142 || !rsd(r) || !r.cdate || !c) return;
+    (g[`${r.ca ?? norm(r.buyer)}|${c}|${r.ct === 'W' ? 'W' : ''}`] ||= []).push(r);
+  });
+  Object.values(g).forEach((list) => {
+    if (list.length < 3) return;
+    list.sort((a, b) => a.cdate!.getTime() - b.cdate!.getTime());
+    const lim = list[0].ct === 'W' ? 3e6 : 1e6;
+    for (let i = 0; i < list.length; i++) {
+      let j = i, sum = cval(list[i]);
+      while (j + 1 < list.length && list[j + 1].cdate!.getTime() - list[i].cdate!.getTime() <= 90 * DAY) sum += cval(list[++j]);
+      const n = j - i + 1;
+      if (n < 3 || sum < lim) continue;
+      const c = list[i].cpv.slice(0, 8);
+      for (let x = i; x <= j; x++) if (!list[x].sig.some((s) => s.k === 'del')) list[x].sig.push({ k: 'del', l: 2, t: `Deljenje: ${n} ugovora bez postupka`, d: `Isti naručilac je za 90 dana zaključio ${n} ugovora bez postupka, po izuzeću ispod praga, sa CPV ${c}, ukupno ${din(sum)}. To je iznad praga od ${din(lim)} do kog se zakon ne primenjuje. Prag se računa za sve nabavke iste vrste u godini, a zakon zabranjuje deljenje nabavke radi izbegavanja njegove primene; proveri da li su ugovori mogli biti jedna nabavka.` });
+    }
   });
 }
 
@@ -314,18 +383,27 @@ const DEFAULT_URL = ($('#pl').dataset.izvor || '').trim();
 let CONFIG_URL = ''; // the source saved in the config, '' when unset or unreadable
 let CONFIG_ERR = '';
 let SOURCE_URL = ''; // the source in use: CONFIG_URL || DEFAULT_URL
-let SOURCE: Dataset | null = null; // from the collector
+let SOURCE: Dataset | null = null; // procedures from the collector
+let CONTRACTS: Dataset | null = null; // contracts from the collector, loaded when first shown
+let CONTRACTS_ERR = '';
+let contractsLoading: Promise<void> | null = null;
 let FILE: Dataset | null = null; // a file the viewer dropped in
+let KIND: 'p' | 'c' = 'p'; // which of the collector's datasets the overview shows
 let VIEW: Row[] = [];
 let SHOW = 100;
 let SEL: Row | null = null;
 let UP: Row[] = [];
 let SETUP_OPEN = false;
-const F = { q: '', sig: 'any', st: '', mine: P.onlyMine };
-const current = () => FILE || SOURCE;
+type Filters = { q: string; sig: string; st: string; mine: boolean };
+// Procedures and contracts keep their own filters; the deadlines always use the procedures' ones.
+const FP: Filters = { q: '', sig: 'any', st: '', mine: P.onlyMine };
+const FC: Filters = { q: '', sig: 'any', st: '', mine: P.onlyMine };
+let F = FP;
+const current = () => FILE || (KIND === 'c' ? CONTRACTS : SOURCE);
 const places = () => SOURCE?.meta.mesta || [];
 
 function matchMine(r: Row) {
+  if (r.terr) return true;
   const pl = places();
   if (!pl.length && !P.buyers.length) return true;
   const p = norm(r.place), b = norm(r.buyer);
@@ -380,6 +458,9 @@ async function fetchJson(url: string): Promise<unknown> {
 }
 
 async function loadSource() {
+  CONTRACTS = null;
+  CONTRACTS_ERR = '';
+  contractsLoading = null;
   if (!SOURCE_URL) { SOURCE = null; return; }
   try {
     const doc = await fetchJson(SOURCE_URL) as { meta?: Meta; rows?: Raw[] };
@@ -398,12 +479,49 @@ async function loadSource() {
   }
 }
 
+// The contracts file sits next to the procedures file, which names it in its meta.
+function contractsUrl() {
+  const f = SOURCE?.meta.ugovori;
+  if (!f) return '';
+  try { return new URL(f, SOURCE_URL).href; } catch { return ''; }
+}
+
+function loadContracts() {
+  const url = contractsUrl();
+  if (!url) return Promise.resolve();
+  if (contractsLoading) return contractsLoading;
+  CONTRACTS_ERR = '';
+  contractsLoading = (async () => {
+    try {
+      const doc = await fetchJson(url) as { meta?: Meta; rows?: Raw[] };
+      if (!doc || !Array.isArray(doc.rows)) throw new Error('Na adresi nema podataka o ugovorima.');
+      const meta = doc.meta || {};
+      const { rows } = normalize(doc.rows, 'c');
+      rows.forEach((r) => { r.terr = true; });
+      const key = `${meta.slug || url}#ugovori`;
+      prepare('c', rows, key);
+      if (url !== contractsUrl()) return; // the source changed meanwhile
+      CONTRACTS = { kind: 'c', rows, meta, label: meta.naziv || 'Ugovori', fromFile: false };
+      P.seen[key] = new Date().toISOString();
+      savePrefs();
+    } catch (err) {
+      if (url !== contractsUrl()) return;
+      const msg = String((err as Error).message || err);
+      CONTRACTS_ERR = /\b404\b/.test(msg) ? 'Ugovori za ovu teritoriju još nisu preuzeti.' : `Ugovori nisu učitani: ${msg}`;
+      contractsLoading = null; // the next visit to the contracts tries again
+    }
+  })();
+  return contractsLoading;
+}
+
 function renderMeta() {
   const d = current();
-  const m = SOURCE?.meta;
+  const own = d && !d.fromFile ? d : null;
+  const m = (own || SOURCE)?.meta;
+  const what = own?.kind === 'c' ? 'ugovori objavljeni ili izmenjeni od' : 'postupci objavljeni od';
   $('#pl-meta').textContent = d?.fromFile
     ? `Uvezen fajl: ${d.label} · ${nf.format(d.rows.length)} redova`
-    : m ? `${m.naziv || ''} · postupci objavljeni od ${m.od ? dd(new Date(m.od)) : '—'} · preuzeto ${m.preuzeto ? dt(new Date(m.preuzeto)) : '—'}`
+    : m ? `${m.naziv || ''} · ${what} ${m.od ? dd(new Date(m.od)) : '—'} · preuzeto ${m.preuzeto ? dt(new Date(m.preuzeto)) : '—'}`
       : SOURCE_URL ? 'Izvor podataka nije dostupan' : 'Izvor podataka nije podešen';
 }
 
@@ -441,7 +559,7 @@ async function listTerritories() {
     const idx = await fetchJson(root + 'data/index.json') as { teritorije?: IndexEntry[] };
     const list = idx.teritorije || [];
     out.innerHTML = list.length
-      ? `<div class="pl-row">${list.map((t) => `<button class="pl-ghost" type="button" data-use="${esc(root + t.file)}">${esc(t.naziv)} · ${esc(t.count)}${t.ok ? '' : ' (stari podaci)'}</button>`).join('')}</div>`
+      ? `<div class="pl-row">${list.map((t) => `<button class="pl-ghost" type="button" data-use="${esc(root + t.file)}">${esc(t.naziv)} · ${esc(t.count)}${t.ugovori ? ` · ${esc(t.ugovori.count)} ugovora` : ''}${t.ok ? '' : ' (stari podaci)'}</button>`).join('')}</div>`
       : '<p class="pl-hint">Spisak je prazan.</p>';
   } catch (err) {
     out.innerHTML = `<p class="pl-hint">Spisak nije učitan: ${esc((err as Error).message || err)}</p>`;
@@ -449,13 +567,14 @@ async function listTerritories() {
 }
 
 /* ---------- analysis view ---------- */
-function filtered(d: Dataset) {
-  const q = norm(F.q);
+const stOf = (d: Dataset, r: Row) => (d.kind === 'p' ? r.st : r.cst);
+function filtered(d: Dataset, f: Filters = F) {
+  const q = norm(f.q);
   return d.rows
-    .filter((r) => (!F.mine || r.mine)
+    .filter((r) => (!f.mine || r.mine)
       && (!q || norm(`${r.name} ${r.buyer} ${r.supplier} ${r.cpv}`).includes(q))
-      && (F.sig === 'any' || (F.sig === 'some' ? r.lvl > 0 : F.sig === 'hi' ? r.lvl === 3 : F.sig === 'new' ? r.fresh : r.sig.some((s) => s.k === F.sig)))
-      && (!F.st || String(r.st) === F.st))
+      && (f.sig === 'any' || (f.sig === 'some' ? r.lvl > 0 : f.sig === 'hi' ? r.lvl === 3 : f.sig === 'new' ? r.fresh : f.sig === 'exe' ? isExempt(r) : r.sig.some((s) => s.k === f.sig)))
+      && (!f.st || String(stOf(d, r)) === f.st))
     .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.lvl - a.lvl || ((b.pub || b.cdate)?.getTime() ?? 0) - ((a.pub || a.cdate)?.getTime() ?? 0));
 }
 function top(rows: Row[], key: (r: Row) => string, val: (r: Row) => number) {
@@ -471,22 +590,31 @@ const cell = (label: string, html: string, cls = '') => `<td data-l="${esc(label
 
 // The frame of the overview: banner and filters, redrawn when the dataset changes.
 function renderAnalysis() {
+  if (KIND === 'c' && !contractsUrl()) KIND = 'p';
   const d = current();
   renderMeta();
-  const m = SOURCE?.meta;
+  $('#pl-kind').hidden = !!FILE || !contractsUrl();
+  $$<HTMLButtonElement>('#pl-kind button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === KIND)));
+  const m = d && !d.fromFile ? d.meta : null;
   $('#pl-banner').innerHTML = !d ? ''
     : d.fromFile ? `<div class="pl-banner"><span><b>${esc(d.label)}</b> · uvezen fajl, vidiš ga samo ti</span><button class="pl-ghost" type="button" id="pl-clr">Vrati podatke sakupljača</button></div>`
-      : m?.zastarelo ? `<div class="pl-banner warn">Poslednje preuzimanje nije uspelo (${esc(m.greska || 'nepoznata greška')}), pa su prikazani podaci od ${esc(m.preuzeto ? dt(new Date(m.preuzeto)) : '—')}.</div>` : '';
+      : m?.zastarelo ? `<div class="pl-banner warn">Poslednje preuzimanje nije uspelo (${esc(m.greska || 'nepoznata greška')}), pa su prikazani podaci od ${esc(m.preuzeto ? dt(new Date(m.preuzeto)) : '—')}.</div>`
+        : d.kind === 'c' && m?.popunjeno === false ? '<div class="pl-banner">Istorija ugovora se još popunjava: za sada su tu samo ugovori objavljeni ili izmenjeni od prvog preuzimanja.</div>' : '';
   $('#pl-flt').hidden = !d;
   if (!d) {
-    if (!SOURCE_URL) $('#pl-ares').innerHTML = CONFIG_ERR ? `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(CONFIG_ERR)}</div>` : '';
+    if (KIND === 'c') $('#pl-ares').innerHTML = CONTRACTS_ERR ? `<div class="pl-banner err">${esc(CONTRACTS_ERR)}</div>` : '<div class="pl-empty">Učitavam ugovore…</div>';
+    else if (!SOURCE_URL) $('#pl-ares').innerHTML = CONFIG_ERR ? `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(CONFIG_ERR)}</div>` : '';
     return;
   }
+  F = d.kind === 'c' ? FC : FP;
   const present = new Set(d.rows.flatMap((r) => r.sig.map((s) => s.k)));
-  if (!['any', 'new', 'some', 'hi'].includes(F.sig) && !present.has(F.sig)) F.sig = 'any';
-  if (d.kind !== 'p') F.st = '';
-  $('#fs').innerHTML = `<option value="any">Svi redovi</option><option value="new">Novo od prošle posete</option><option value="some">Bilo koji signal</option><option value="hi">Samo ozbiljni</option>${Object.entries(SIGLAB).filter(([k]) => present.has(k)).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}`;
-  $('#fst-l').hidden = d.kind !== 'p';
+  const exempt = d.kind === 'c' && d.rows.some(isExempt);
+  if (!['any', 'new', 'some', 'hi', ...(exempt ? ['exe'] : [])].includes(F.sig) && !present.has(F.sig)) F.sig = 'any';
+  const sts = new Set(d.rows.map((r) => stOf(d, r)).filter((x) => x != null).map(String));
+  if (!sts.has(F.st)) F.st = '';
+  $('#fs').innerHTML = `<option value="any">Svi redovi</option><option value="new">Novo od prošle posete</option><option value="some">Bilo koji signal</option><option value="hi">Samo ozbiljni</option>${exempt ? '<option value="exe">Bez postupka (izuzeća)</option>' : ''}${Object.entries(SIGLAB).filter(([k]) => present.has(k)).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}`;
+  $('#fst').innerHTML = `<option value="">Svi statusi</option>${Object.entries(d.kind === 'p' ? ST : CST).filter(([k]) => sts.has(k)).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}`;
+  $('#fst-l').hidden = !sts.size;
   $<HTMLInputElement>('#fq').value = F.q;
   $<HTMLSelectElement>('#fs').value = F.sig;
   $<HTMLSelectElement>('#fst').value = F.st;
@@ -503,18 +631,21 @@ function renderResults() {
   const isP = d.kind === 'p';
   const hi = VIEW.filter((r) => r.lvl === 3).length, mid = VIEW.filter((r) => r.lvl === 2).length, fresh = VIEW.filter((r) => r.fresh).length;
   const now = Date.now(), soon = VIEW.filter((r) => r.deadline && r.deadline.getTime() >= now && r.deadline.getTime() - now < 14 * DAY).length;
-  const sum = VIEW.reduce((a, r) => a + ((isP ? r.value : r.final || r.value) || 0), 0);
-  const m = SOURCE?.meta;
+  const sum = VIEW.reduce((a, r) => a + (isP ? r.value || 0 : cval(r)), 0);
+  const m = d.meta;
+  const hasPaid = !isP && d.rows.some((r) => r.paid != null), hasSt = !isP && d.rows.some((r) => r.cst != null);
+  const exe = isP ? [] : VIEW.filter(isExempt);
   const head = isP
     ? '<th>Signali</th><th>Naručilac</th><th>Nabavka</th><th>Postupak</th><th class="n">Proc. vrednost</th><th>Objava</th><th>Rok</th><th>Status</th>'
-    : '<th>Signali</th><th>Naručilac</th><th>Predmet</th><th>Dobavljač</th><th class="n">Ugovoreno</th><th class="n">Sa izmenama</th><th>Zaključen</th>';
+    : `<th>Signali</th><th>Naručilac</th><th>Predmet</th><th>Dobavljač</th><th class="n">Ugovoreno</th><th class="n">Sa izmenama</th>${hasPaid ? '<th class="n">Realizovano</th>' : ''}<th>Zaključen</th>${hasSt ? '<th>Status</th>' : ''}`;
   const rowHtml = (r: Row, i: number) => {
     const dots = r.sig.length ? r.sig.map((s) => `<span class="pl-dot l${s.l}" title="${esc(s.t)}"></span>`).join('') : '<span class="pl-hint">—</span>';
-    const tags = (r.fresh ? '<br><span class="pl-sg nov">novo</span>' : r.sig.length ? '<br>' : '') + r.sig.map((s) => `<span class="pl-sg l${s.l}">${esc(s.t)}</span>`).join('');
-    const common = cell('Signali', dots) + cell('Naručilac', esc(shortB(r.buyer))) + cell(isP ? 'Nabavka' : 'Predmet', esc(lat(r.name)) + tags);
+    const tags = [r.fresh ? '<span class="pl-sg nov">novo</span>' : '', !isP && isExempt(r) ? '<span class="pl-sg out">bez postupka</span>' : '', ...r.sig.map((s) => `<span class="pl-sg l${s.l}">${esc(s.t)}</span>`)].join('');
+    const common = cell('Signali', dots) + cell('Naručilac', esc(shortB(r.buyer))) + cell(isP ? 'Nabavka' : 'Predmet', esc(lat(r.name)) + (tags ? '<br>' + tags : ''));
     const rest = isP
       ? cell('Postupak', esc(PT[r.pt ?? 0] || lat(r.ptxt) || '—')) + cell('Proc. vrednost', esc(din(r.value)), 'n') + cell('Objava', esc(dd(r.pub)), 'd') + cell('Rok', esc(dt(r.deadline)), 'd') + cell('Status', esc(ST[r.st ?? 0] || '—'))
-      : cell('Dobavljač', esc(lat(r.supplier))) + cell('Ugovoreno', esc(din(r.value)), 'n') + cell('Sa izmenama', esc(din(r.final)), 'n') + cell('Zaključen', esc(dd(r.cdate)), 'd');
+      : cell('Dobavljač', esc(lat(r.supplier))) + cell('Ugovoreno', esc(money(r.value, r)), 'n') + cell('Sa izmenama', esc(money(r.final, r)), 'n')
+        + (hasPaid ? cell('Realizovano', esc(money(r.paid, r)), 'n') : '') + cell('Zaključen', esc(dd(r.cdate)), 'd') + (hasSt ? cell('Status', esc(CST[r.cst ?? 0] || '—')) : '');
     return `<tr data-i="${i}" tabindex="0">${common}${rest}</tr>`;
   };
   box.innerHTML = `
@@ -524,13 +655,14 @@ function renderResults() {
     <div class="pl-kpi r"><b>${nf.format(hi)}</b><span>sa ozbiljnim signalom</span></div>
     <div class="pl-kpi o"><b>${nf.format(mid)}</b><span>sa signalom za proveru</span></div>
     ${isP ? `<div class="pl-kpi"><b>${nf.format(soon)}</b><span>rokova u narednih 14 dana</span></div>` : ''}
+    ${exe.length ? `<div class="pl-kpi"><b>${nf.format(exe.length)}</b><span>bez postupka (izuzeća), ${big(exe.reduce((a, r) => a + cval(r), 0))} din</span></div>` : ''}
     ${fresh ? `<div class="pl-kpi"><b>${nf.format(fresh)}</b><span>novo od tvoje prošle posete</span></div>` : ''}
   </div>
   <div class="pl-two">
-    <div><h3>Najveći naručioci</h3>${bars(top(VIEW, (r) => shortB(r.buyer), (r) => (isP ? r.value : r.final || r.value) || 0), (v, c) => `${big(v)} · ${c}`)}</div>
-    <div><h3>${isP ? 'Vrste postupaka' : 'Najveći dobavljači'}</h3>${isP ? bars(top(VIEW, (r) => PT[r.pt ?? 0] || lat(r.ptxt) || 'Nepoznato', () => 1), (v) => `${v}`) : bars(top(VIEW, (r) => lat(r.supplier).slice(0, 60), (r) => r.final || r.value || 0), (v, c) => `${big(v)} · ${c}`)}</div>
+    <div><h3>Najveći naručioci</h3>${bars(top(VIEW, (r) => shortB(r.buyer), (r) => (isP ? r.value || 0 : cval(r))), (v, c) => `${big(v)} · ${c}`)}</div>
+    <div><h3>${isP ? 'Vrste postupaka' : 'Najveći dobavljači'}</h3>${isP ? bars(top(VIEW, (r) => PT[r.pt ?? 0] || lat(r.ptxt) || 'Nepoznato', () => 1), (v) => `${v}`) : bars(top(VIEW, (r) => lat(r.supplier).slice(0, 60), cval), (v, c) => `${big(v)} · ${c}`)}</div>
   </div>
-  <p class="pl-hint">${nf.format(VIEW.length)} prikazano${m?.ukupnoNaPortalu != null && !d.fromFile ? ` · na Portalu u trenutku preuzimanja: ${nf.format(m.ukupnoNaPortalu)}` : ''}</p>
+  <p class="pl-hint">${nf.format(VIEW.length)} prikazano${m.ukupnoNaPortalu != null ? ` · na Portalu u trenutku preuzimanja: ${nf.format(m.ukupnoNaPortalu)}` : ''}${m.narucilaca != null ? ` · ${nf.format(m.narucilaca)} naručilaca sa sedištem na teritoriji` : ''}</p>
   ${VIEW.length
     ? `<div class="pl-scroll"><table class="pl-table pl-stack"><thead><tr>${head}</tr></thead><tbody>${VIEW.slice(0, SHOW).map(rowHtml).join('')}</tbody></table></div>${VIEW.length > SHOW ? `<div class="pl-more"><button class="pl-ghost" type="button" id="pl-more">Prikaži još ${Math.min(100, VIEW.length - SHOW)}</button></div>` : ''}`
     : '<div class="pl-empty">Nijedan red ne odgovara filterima.</div>'}`;
@@ -541,18 +673,24 @@ function openDetail(r: Row) {
   const d = current()!;
   const isP = d.kind === 'p';
   const url = r.id ? `${PORTAL}tender-eo/${r.id}` : '';
+  // The register has no public page per contract, so the link opens its search filtered to this one.
+  const regUrl = !isP && r.capib && r.no ? `${PORTAL}contracts?initFilter=${encodeURIComponent(JSON.stringify([['CAIdentificationNumber', '=', r.capib], 'and', ['ContractNo', '=', r.no]]))}` : '';
   const facts: [string, string][] = isP
     ? [['Naručilac', lat(r.buyer)], ['Ref. broj', lat(r.ref)], ['Predmet', r.ct ? CTN[r.ct] : ''], ['Postupak', PT[r.pt ?? 0] || lat(r.ptxt)], ['Osnov (čl. 61)', lat(r.legal)], ['CPV', lat(r.cpv)], ['Proc. vrednost', din(r.value)], ['Objavljeno', dd(r.pub)], ['Rok za ponude', dt(r.deadline)], ['NSTJ', lat(r.nuts)], ['Status', ST[r.st ?? 0] || '']]
-    : [['Naručilac', lat(r.buyer)], ['Partija', lat(r.lot)], ['Ugovor br.', lat(r.no)], ['Zaključen', dd(r.cdate)], ['Dobavljač', lat(r.supplier)], ['PIB', r.pib], ['Ugovoreno', din(r.value)], ['Sa izmenama', din(r.final)]];
-  $('#pl-sheet').innerHTML = `<div class="pl-row" style="justify-content:space-between;margin:0 0 10px"><span class="pl-k">${isP ? 'Postupak' : 'Ugovor'}${r.id ? ' · ID ' + esc(r.id) : ''}</span><button class="pl-ghost" type="button" id="pl-x">Zatvori</button></div>
+    : [['Naručilac', lat(r.buyer)], ['Partija', lat(r.lot)], ['Ugovor br.', lat(r.no)], ['Zaključen', dd(r.cdate)], ['Dobavljač', lat(r.supplier)], ['PIB', r.pib],
+      ['Predmet', r.ct ? CTN[r.ct] : ''], ['Postupak', isExempt(r) ? 'Bez postupka (izuzeće od ZJN)' : PT[r.pt ?? 0] || ''], ['Osnov izuzeća', basis(d, r)],
+      ['Okvirni sporazum', lat(r.fa)], ['CPV', lat(r.cpv)], ['Ugovoreno', money(r.value, r)], ['Sa izmenama', money(r.final, r)],
+      ['Realizovano', r.paid != null ? money(r.paid, r) : ''], ['Status', CST[r.cst ?? 0] || '']];
+  $('#pl-sheet').innerHTML = `<div class="pl-row" style="justify-content:space-between;margin:0 0 10px"><span class="pl-k">${isP ? 'Postupak' : 'Ugovor'}${r.id ? (isP ? ' · ID ' : ' · postupak ID ') + esc(r.id) : ''}</span><button class="pl-ghost" type="button" id="pl-x">Zatvori</button></div>
     <h2 id="pl-dtitle">${esc(lat(r.name))}</h2>
     ${r.sig.length ? r.sig.map((s) => `<div class="pl-sig l${s.l}"><b>${esc(s.t)}</b>${esc(s.d)}</div>`).join('') : '<p class="pl-hint">Nema automatskih signala. To ne znači da je sve u redu, samo da u objavljenim poljima nema upadljivih obrazaca.</p>'}
     <dl>${facts.filter(([, v]) => v && v !== '—').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
-    <div class="pl-row">${url ? `<a class="pl-btn" href="${esc(url)}" target="_blank" rel="noopener">Otvori na Portalu ↗</a>` : ''}<button class="pl-ghost" type="button" data-tpl="info">Zahtev za informacije</button><button class="pl-ghost" type="button" data-tpl="kjn">Obavesti Kancelariju</button><button class="pl-ghost" type="button" id="pl-follow">Prati naručioca</button></div>`;
+    <div class="pl-row">${url ? `<a class="pl-btn" href="${esc(url)}" target="_blank" rel="noopener">${isP ? 'Otvori na Portalu' : 'Postupak na Portalu'} ↗</a>` : ''}${regUrl ? `<a class="pl-ghost" href="${esc(regUrl)}" target="_blank" rel="noopener">Registar ugovora ↗</a>` : ''}<button class="pl-ghost" type="button" data-tpl="info">Zahtev za informacije</button><button class="pl-ghost" type="button" data-tpl="kjn">Obavesti Kancelariju</button><button class="pl-ghost" type="button" id="pl-follow">Prati naručioca</button></div>`;
   $('#pl-ov').hidden = false;
   $('#pl-x').focus();
 }
 const closeDetail = () => { $('#pl-ov').hidden = true; };
+const basis = (d: Dataset | null, r: Row) => (r.exb == null ? '' : lat(d?.meta.osnovi?.[String(r.exb)] || BELOW[r.exb]?.[2] || `osnov br. ${r.exb}`));
 
 /* ---------- deadlines and calendar ---------- */
 const icsEsc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
@@ -577,12 +715,12 @@ function ics(list: Row[]) {
 }
 function renderDeadlines() {
   const box = $('#pl-dlist');
-  const d = current();
+  const d = FILE ? (FILE.kind === 'p' ? FILE : null) : SOURCE;
   const now = new Date();
-  // The same rows as the overview, so its search and filters narrow the deadlines too.
-  UP = d && d.kind === 'p' ? filtered(d).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
-  const narrowed = !!d && (!!F.q.trim() || F.sig !== 'any' || !!F.st);
-  $('#pl-dflt').textContent = narrowed ? 'Prikazani su samo postupci koji odgovaraju pretrazi i filterima sa Pregleda.' : '';
+  // The same rows as the procedures overview, so its search and filters narrow the deadlines too.
+  UP = d ? filtered(d, FP).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
+  const narrowed = !!d && (!!FP.q.trim() || FP.sig !== 'any' || !!FP.st);
+  $('#pl-dflt').textContent = narrowed ? 'Prikazani su samo postupci koji odgovaraju pretrazi i filterima postupaka sa Pregleda.' : '';
   $('#pl-icsall').hidden = !UP.length;
   if (!UP.length) { box.innerHTML = `<div class="pl-empty">${!d ? 'Još nema podataka.' : narrowed ? 'Nijedan rok koji dolazi ne odgovara filterima sa Pregleda.' : 'Nema rokova koji tek dolaze.'}</div>`; return; }
   box.innerHTML = UP.slice(0, 150).map((r, i) => {
@@ -626,7 +764,7 @@ function bindChips() {
 function prefsChanged() {
   savePrefs();
   renderChips();
-  [SOURCE, FILE].forEach((d) => d?.rows.forEach((r) => { r.mine = matchMine(r); }));
+  [SOURCE, CONTRACTS, FILE].forEach((d) => d?.rows.forEach((r) => { r.mine = matchMine(r); }));
   renderResults();
   renderDeadlines();
 }
@@ -636,13 +774,15 @@ const DOCS = ['Odluka o pokretanju postupka', 'Izveštaj o postupku javne nabavk
 function fillGen(r: Row | null, tpl?: string) {
   if (tpl) $<HTMLSelectElement>('#tpl').value = tpl;
   if (r) {
-    const isP = current()?.kind === 'p';
+    const d = current();
+    const isP = d?.kind === 'p';
     $<HTMLInputElement>('#g-buyer').value = shortB(r.buyer);
     $<HTMLInputElement>('#g-name').value = lat(r.name);
     $<HTMLInputElement>('#g-ref').value = [lat(r.ref), r.id ? 'ID ' + r.id : ''].filter(Boolean).join(', ');
     const facts = isP
       ? [`vrsta postupka: ${PT[r.pt ?? 0] || lat(r.ptxt) || '—'}`, `procenjena vrednost: ${din(r.value)}`, `objavljeno: ${dd(r.pub)}`, `rok za ponude: ${dt(r.deadline)}`]
-      : [`dobavljač: ${lat(r.supplier)}`, `ugovoreno: ${din(r.value)}`, `sa izmenama: ${din(r.final)}`];
+      : [`dobavljač: ${lat(r.supplier)}`, `ugovoreno: ${money(r.value, r)}`, `sa izmenama: ${money(r.final, r)}`,
+        ...(r.paid != null ? [`realizovano: ${money(r.paid, r)}`] : []), ...(isExempt(r) ? [`bez postupka, osnov: ${basis(d, r) || 'izuzeće od ZJN'}`] : [])];
     $<HTMLTextAreaElement>('#g-sig').value = [...r.sig.map((s) => `– ${s.t}: ${s.d}`), 'Podaci sa Portala: ' + facts.join('; ') + (r.id ? `; ${PORTAL}tender-eo/${r.id}` : '')].join('\n');
   }
   gen();
@@ -696,11 +836,25 @@ flt.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'fs') F.sig = el.value;
   else if (el.id === 'fst') F.st = el.value;
-  else if (el.id === 'fm') { F.mine = el.checked; P.onlyMine = el.checked; savePrefs(); }
+  else if (el.id === 'fm') { FP.mine = FC.mine = P.onlyMine = el.checked; savePrefs(); }
   else return;
   refilter();
 }, opts);
-$('#fst').innerHTML = `<option value="">Svi statusi</option>${Object.entries(ST).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}`;
+
+async function setKind(k: 'p' | 'c') {
+  KIND = k;
+  SHOW = 100;
+  const loading = k === 'c' && !CONTRACTS ? loadContracts() : null;
+  renderAnalysis();
+  if (loading) {
+    await loading;
+    if (KIND === 'c') renderAnalysis();
+  }
+}
+$('#pl-kind').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-kind]');
+  if (b && b.dataset.kind !== KIND) void setKind(b.dataset.kind === 'c' ? 'c' : 'p');
+}, opts);
 $('#pl-banner').addEventListener('click', (e) => {
   if ((e.target as HTMLElement).id === 'pl-clr') { FILE = null; renderAnalysis(); renderDeadlines(); }
 }, opts);
@@ -759,6 +913,7 @@ async function handleFile(f: File | undefined) {
     const { kind, rows } = normalize(raw);
     prepare(kind, rows, 'fajl');
     FILE = { kind, rows, meta: {}, label: f.name, fromFile: true };
+    F = kind === 'c' ? FC : FP;
     F.q = ''; F.sig = 'any'; F.st = ''; SHOW = 100;
     hint.textContent = '';
     renderAnalysis();
@@ -808,8 +963,8 @@ async function reloadSource() {
   $('#pl-meta').textContent = 'Učitavam podatke…';
   await loadSource();
   renderSetup();
-  renderAnalysis();
   renderDeadlines();
+  await setKind(KIND);
 }
 
 async function start() {
