@@ -30,13 +30,16 @@ type Row = {
 type Meta = {
   slug?: string; naziv?: string; oblast?: string; mesta?: string[]; od?: string; preuzeto?: string;
   url?: string; ukupnoNaPortalu?: number; zastarelo?: boolean; greska?: string;
-  ugovori?: string; // procedures: the contracts file, relative to this one
-  // contracts: history filled, exemption legal bases by id, authorities seated in the territory
-  popunjeno?: boolean; osnovi?: Record<string, string>; narucilaca?: number;
+  ugovori?: string; // procedures: the contracts index, relative to this file
+  // contracts: history filled, exemption legal bases by id, authorities seated in the territory, the monthly files
+  popunjeno?: boolean; osnovi?: Record<string, string>; narucilaca?: number; meseci?: MonthFile[];
 };
+type MonthFile = { mesec: string; file: string; count: number };
+// A monthly contracts file: rows in columns, buyer and supplier names once (pack in sakupljac/sakupi.mjs).
+type PackedDoc = { meta?: Meta; cols?: string[]; rows?: unknown[]; narucioci?: Record<string, [unknown, unknown]>; dobavljaci?: Record<string, string> };
 type Dataset = { kind: 'p' | 'c'; rows: Row[]; meta: Meta; label: string; fromFile: boolean };
 type IndexEntry = { slug: string; naziv: string; file: string; count: number; preuzeto: string | null; ok: boolean; ugovori?: { count: number } };
-type Prefs = { buyers: string[]; onlyFollowed: boolean; me: Record<string, string>; seen: Record<string, string> };
+type Prefs = { buyers: string[]; onlyFollowed: boolean; meseci: number; me: Record<string, string>; seen: Record<string, string> };
 
 /* ---------- helpers ---------- */
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -74,6 +77,27 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 const day0 = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const DAY = 864e5;
 
+/* ---------- months of the period ---------- */
+const MONTHS_MAX = 12;
+const MESEC = ['januar', 'februar', 'mart', 'april', 'maj', 'jun', 'jul', 'avgust', 'septembar', 'oktobar', 'novembar', 'decembar'];
+const MESECA = ['januara', 'februara', 'marta', 'aprila', 'maja', 'juna', 'jula', 'avgusta', 'septembra', 'oktobra', 'novembra', 'decembra'];
+// The first day of the month `back` months before this one.
+const monthStart = (back: number) => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth() - back, 1); };
+const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const monthsWord = (n: number) => (n === 1 ? 'mesec' : n < 5 ? 'meseca' : 'meseci');
+// "1 mesec (novembar 2026.)", "3 meseca (od septembra 2026.)"
+function periodLabel(n: number) {
+  const d = monthStart(n - 1);
+  return `${n} ${monthsWord(n)} (${n === 1 ? MESEC[d.getMonth()] : 'od ' + MESECA[d.getMonth()]} ${d.getFullYear()}.)`;
+}
+// How many months back the data reaches: from the month of `od` to this one, at most 12.
+function monthsAvail(od?: string) {
+  const m = /^(\d{4})-(\d{2})/.exec(od || '');
+  if (!m) return MONTHS_MAX;
+  const n = new Date();
+  return Math.min(Math.max((n.getFullYear() - Number(m[1])) * 12 + n.getMonth() - (Number(m[2]) - 1) + 1, 1), MONTHS_MAX);
+}
+
 function toast(msg: string) {
   const t = $('#pl-toast');
   t.textContent = msg;
@@ -110,7 +134,7 @@ function saveFile(name: string, text: string, type = 'text/plain') {
 /* ---------- preferences (this browser only) ---------- */
 const LS = 'podlupom.potok.v1';
 // `onlyFollowed` replaced `onlyMine` (territory or followed), which the collector's rows always passed.
-let P: Prefs = { buyers: [], onlyFollowed: false, me: {}, seen: {} };
+let P: Prefs = { buyers: [], onlyFollowed: false, meseci: 3, me: {}, seen: {} };
 try { P = { ...P, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { /* storage may be unavailable */ }
 const savePrefs = () => { try { localStorage.setItem(LS, JSON.stringify(P)); } catch { /* ignore */ } };
 
@@ -223,8 +247,12 @@ function followTerm(b: string) {
 
 function normalize(raw: Raw[], empty: 'p' | 'c' = 'p'): { kind: 'p' | 'c'; rows: Row[] } {
   if (!raw.length) return { kind: empty, rows: [] };
+  // Keys from every row: the collector leaves empty fields out, so a rare one
+  // (an exemption's legal base) may be missing from the first rows.
+  const keys = new Set<string>();
+  for (const r of raw) for (const k in r) keys.add(k);
   const keymap: Record<string, string> = {};
-  raw.slice(0, 30).forEach((r) => Object.keys(r).forEach((k) => { const n = nkey(k); if (!(n in keymap)) keymap[n] = k; }));
+  keys.forEach((k) => { const n = nkey(k); if (!(n in keymap)) keymap[n] = k; });
   const has = (k: string) => AL[k].some((a) => a in keymap);
   if (!has('buyer') || !has('name')) throw new Error('Ne prepoznajem kolone. Izvezi tabelu „Postupci“ ili „Ugovori“ sa Portala.');
   const kind = has('supplier') || has('final') ? 'c' : 'p';
@@ -250,6 +278,23 @@ function normalize(raw: Raw[], empty: 'p' | 'c' = 'p'): { kind: 'p' | 'c'; rows:
     };
   });
   return { kind, rows };
+}
+
+// A monthly contracts file back to rows with the portal's field names (undoes pack in sakupljac/sakupi.mjs).
+function unpack(doc: PackedDoc): Raw[] {
+  const list = Array.isArray(doc.rows) ? doc.rows : [];
+  if (!Array.isArray(doc.cols)) return list as Raw[];
+  const cols = doc.cols, nar = doc.narucioci || {}, dob = doc.dobavljaci || {};
+  return list.map((a) => {
+    const r: Raw = {};
+    (a as unknown[]).forEach((v, i) => { if (v != null) r[cols[i]] = v; });
+    const b = nar[String(r.ContractCAId)];
+    if (b?.[0] != null) r.CAName = b[0];
+    if (b?.[1] != null) r.CAIdentificationNumber = b[1];
+    const pib = String(r.ContractorIdentificationNumber ?? '');
+    if (r.ContractorName == null && pib && dob[pib]) r.ContractorName = dob[pib];
+    return r;
+  });
 }
 function parseXML(t: string): Raw[] {
   return [...t.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => {
@@ -385,9 +430,13 @@ let CONFIG_URL = ''; // the source saved in the config, '' when unset or unreada
 let CONFIG_ERR = '';
 let SOURCE_URL = ''; // the source in use: CONFIG_URL || DEFAULT_URL
 let SOURCE: Dataset | null = null; // procedures from the collector
-let CONTRACTS: Dataset | null = null; // contracts from the collector, loaded when first shown
+let CONTRACTS: Dataset | null = null; // contracts from the collector, the chosen months, loaded when first shown
 let CONTRACTS_ERR = '';
 let contractsLoading: Promise<void> | null = null;
+// The territory's contracts index; `rows` only in the single file of the collector's earlier version.
+let CINDEX: { meta: Meta; rows?: Raw[] } | null = null;
+const MONTH_CACHE = new Map<string, { rows: Raw[]; osnovi: Record<string, string> }>();
+let CONTRACTS_N = 0; // months in CONTRACTS
 let FILE: Dataset | null = null; // a file the viewer dropped in
 let KIND: 'p' | 'c' = 'p'; // which of the collector's datasets the overview shows
 let VIEW: Row[] = [];
@@ -413,9 +462,26 @@ const followed = (r: Row) => { const b = norm(r.buyer); return P.buyers.some((x)
 // Whether the "only followed" checkbox has anything to narrow.
 const canNarrow = (d: Dataset) => P.buyers.length > 0 || (d.fromFile && places().length > 0);
 
+// The period picks months of the collector's data: procedures by publication,
+// contracts by the month they were last published or changed. Not for an
+// imported file or the earlier single contracts file.
+const periodOn = (d: Dataset | null) => !!d && !d.fromFile && (d.kind === 'p' || (!!CINDEX && !CINDEX.rows));
+const periodFor = (kind: 'p' | 'c') => Math.min(Math.max(P.meseci || 3, 1), monthsAvail(kind === 'c' ? CINDEX?.meta.od : SOURCE?.meta.od));
+// Where the shown data starts: the period's first day, or later if the history starts later.
+function shownFrom(d: Dataset) {
+  const od = d.meta.od ? day0(new Date(d.meta.od)) : null;
+  if (!periodOn(d)) return od;
+  const p = monthStart(periodFor(d.kind) - 1);
+  return od && od > p ? od : p;
+}
+
+// "New since the last visit" compares with the visit before this one, even
+// when the contracts are prepared again for other months.
+const SEEN0: Record<string, string | undefined> = {};
 function prepare(kind: 'p' | 'c', rows: Row[], seenKey: string) {
   if (kind === 'p') { rows.forEach((r) => { r.sig = sigP(r); }); groupSignals(rows); } else sigC(rows);
-  const seen = P.seen[seenKey] ? new Date(P.seen[seenKey]) : null;
+  if (!(seenKey in SEEN0)) SEEN0[seenKey] = P.seen[seenKey];
+  const seen = SEEN0[seenKey] ? new Date(SEEN0[seenKey]!) : null;
   rows.forEach((r) => {
     r.sig.sort((a, b) => b.l - a.l);
     r.lvl = r.sig.reduce((m, s) => Math.max(m, s.l), 0);
@@ -464,6 +530,9 @@ async function loadSource() {
   CONTRACTS = null;
   CONTRACTS_ERR = '';
   contractsLoading = null;
+  CINDEX = null;
+  CONTRACTS_N = 0;
+  MONTH_CACHE.clear();
   if (!SOURCE_URL) { SOURCE = null; return; }
   try {
     const doc = await fetchJson(SOURCE_URL) as { meta?: Meta; rows?: Raw[] };
@@ -496,15 +565,34 @@ function loadContracts() {
   CONTRACTS_ERR = '';
   contractsLoading = (async () => {
     try {
-      const doc = await fetchJson(url) as { meta?: Meta; rows?: Raw[] };
-      if (!doc || !Array.isArray(doc.rows)) throw new Error('Na adresi nema podataka o ugovorima.');
-      const meta = doc.meta || {};
-      const { rows } = normalize(doc.rows, 'c');
+      if (!CINDEX) {
+        const doc = await fetchJson(url) as { meta?: Meta; rows?: Raw[] };
+        if (!doc || (!doc.meta && !Array.isArray(doc.rows))) throw new Error('Na adresi nema podataka o ugovorima.');
+        if (url !== contractsUrl()) return; // the source changed meanwhile
+        CINDEX = { meta: doc.meta || {}, rows: Array.isArray(doc.rows) ? doc.rows : undefined };
+      }
+      const meta = CINDEX.meta;
+      let raw: Raw[], osnovi = meta.osnovi || {}, n = 0;
+      if (CINDEX.rows) raw = CINDEX.rows;
+      else {
+        // The chosen months that have contracts; each month is fetched once.
+        n = periodFor('c');
+        const want = new Set(Array.from({ length: n }, (_, i) => monthKey(monthStart(i))));
+        const files = (meta.meseci || []).filter((m) => want.has(m.mesec));
+        await Promise.all(files.filter((m) => !MONTH_CACHE.has(m.mesec)).map(async (m) => {
+          const doc = await fetchJson(new URL(m.file, url).href) as PackedDoc;
+          MONTH_CACHE.set(m.mesec, { rows: unpack(doc), osnovi: doc.meta?.osnovi || {} });
+        }));
+        if (url !== contractsUrl()) return;
+        raw = files.flatMap((m) => MONTH_CACHE.get(m.mesec)!.rows);
+        osnovi = Object.assign({}, osnovi, ...files.map((m) => MONTH_CACHE.get(m.mesec)!.osnovi));
+      }
+      const { rows } = normalize(raw, 'c');
       rows.forEach((r) => { r.terr = true; });
       const key = `${meta.slug || url}#ugovori`;
       prepare('c', rows, key);
-      if (url !== contractsUrl()) return; // the source changed meanwhile
-      CONTRACTS = { kind: 'c', rows, meta, label: meta.naziv || 'Ugovori', fromFile: false };
+      CONTRACTS = { kind: 'c', rows, meta: { ...meta, osnovi }, label: meta.naziv || 'Ugovori', fromFile: false };
+      CONTRACTS_N = n;
       P.seen[key] = new Date().toISOString();
       savePrefs();
     } catch (err) {
@@ -522,9 +610,10 @@ function renderMeta() {
   const own = d && !d.fromFile ? d : null;
   const m = (own || SOURCE)?.meta;
   const what = own?.kind === 'c' ? 'ugovori objavljeni ili izmenjeni od' : 'postupci objavljeni od';
+  const from = own ? shownFrom(own) : m?.od ? new Date(m.od) : null;
   $('#pl-meta').textContent = d?.fromFile
     ? `Uvezen fajl: ${d.label} · ${nf.format(d.rows.length)} redova`
-    : m ? `${m.naziv || ''} · ${what} ${m.od ? dd(new Date(m.od)) : '—'} · preuzeto ${m.preuzeto ? dt(new Date(m.preuzeto)) : '—'}`
+    : m ? `${m.naziv || ''} · ${what} ${dd(from)} · preuzeto ${m.preuzeto ? dt(new Date(m.preuzeto)) : '—'}`
       : SOURCE_URL ? 'Izvor podataka nije dostupan' : 'Izvor podataka nije podešen';
 }
 
@@ -571,10 +660,13 @@ async function listTerritories() {
 
 /* ---------- analysis view ---------- */
 const stOf = (d: Dataset, r: Row) => (d.kind === 'p' ? r.st : r.cst);
-function filtered(d: Dataset, f: Filters = F) {
+// `period`: the procedures' months (the contracts are loaded for them already); not for the deadlines.
+function filtered(d: Dataset, f: Filters = F, period = true) {
   const q = norm(f.q);
+  const from = period && d.kind === 'p' && periodOn(d) ? monthStart(periodFor('p') - 1) : null;
   return d.rows
-    .filter((r) => (!f.mine || !canNarrow(d) || r.mine || (d.fromFile && r.terr))
+    .filter((r) => (!from || !r.pub || r.pub >= from)
+      && (!f.mine || !canNarrow(d) || r.mine || (d.fromFile && r.terr))
       && (!q || norm(`${r.name} ${r.buyer} ${r.supplier} ${r.cpv}`).includes(q))
       && (f.sig === 'any' || (f.sig === 'some' ? r.lvl > 0 : f.sig === 'hi' ? r.lvl === 3 : f.sig === 'new' ? r.fresh : f.sig === 'exe' ? isExempt(r) : r.sig.some((s) => s.k === f.sig)))
       && (!f.st || String(stOf(d, r)) === f.st))
@@ -602,10 +694,13 @@ function renderAnalysis() {
   $('#pl-banner').innerHTML = !d ? ''
     : d.fromFile ? `<div class="pl-banner"><span><b>${esc(d.label)}</b> · uvezen fajl, vidiš ga samo ti</span><button class="pl-ghost" type="button" id="pl-clr">Vrati podatke sakupljača</button></div>`
       : m?.zastarelo ? `<div class="pl-banner warn">Poslednje preuzimanje nije uspelo (${esc(m.greska || 'nepoznata greška')}), pa su prikazani podaci od ${esc(m.preuzeto ? dt(new Date(m.preuzeto)) : '—')}.</div>`
-        : d.kind === 'c' && m?.popunjeno === false ? '<div class="pl-banner">Istorija ugovora se još popunjava: za sada su tu samo ugovori objavljeni ili izmenjeni od prvog preuzimanja.</div>' : '';
+        : d.kind === 'c' && m?.popunjeno === false ? `<div class="pl-banner">Istorija ugovora se još popunjava: za sada su tu ugovori objavljeni ili izmenjeni od ${esc(m.od ? dd(new Date(m.od)) : 'prvog preuzimanja.')} Sakupljač svakog dana dodaje po mesec ili dva unazad.</div>` : '';
   $('#pl-flt').hidden = !d;
   if (!d) {
-    if (KIND === 'c') $('#pl-ares').innerHTML = CONTRACTS_ERR ? `<div class="pl-banner err">${esc(CONTRACTS_ERR)}</div>` : '<div class="pl-empty">Učitavam ugovore…</div>';
+    if (KIND === 'c') {
+      const n = CINDEX && !CINDEX.rows ? periodFor('c') : 0;
+      $('#pl-ares').innerHTML = CONTRACTS_ERR ? `<div class="pl-banner err">${esc(CONTRACTS_ERR)}</div>` : `<div class="pl-empty">Učitavam ugovore${n ? ` za ${n} ${monthsWord(n)}` : ''}…</div>`;
+    }
     else if (!SOURCE_URL) $('#pl-ares').innerHTML = CONFIG_ERR ? `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(CONFIG_ERR)}</div>` : '';
     return;
   }
@@ -618,6 +713,13 @@ function renderAnalysis() {
   $('#fs').innerHTML = `<option value="any">Svi redovi</option><option value="new">Novo od prošle posete</option><option value="some">Bilo koji signal</option><option value="hi">Samo ozbiljni</option>${exempt ? '<option value="exe">Bez postupka (izuzeća)</option>' : ''}${Object.entries(SIGLAB).filter(([k]) => present.has(k)).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}`;
   $('#fst').innerHTML = `<option value="">Svi statusi</option>${Object.entries(d.kind === 'p' ? ST : CST).filter(([k]) => sts.has(k)).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}`;
   $('#fst-l').hidden = !sts.size;
+  const per = periodOn(d);
+  $('#fper-l').hidden = !per;
+  if (per) {
+    const avail = monthsAvail(d.kind === 'c' ? CINDEX?.meta.od : SOURCE?.meta.od);
+    $('#fper').innerHTML = Array.from({ length: avail }, (_, i) => `<option value="${i + 1}">${esc(periodLabel(i + 1))}</option>`).join('');
+    $<HTMLSelectElement>('#fper').value = String(periodFor(d.kind));
+  }
   $<HTMLInputElement>('#fq').value = F.q;
   $<HTMLSelectElement>('#fs').value = F.sig;
   $<HTMLSelectElement>('#fst').value = F.st;
@@ -728,7 +830,7 @@ function renderDeadlines() {
   const d = FILE ? (FILE.kind === 'p' ? FILE : null) : SOURCE;
   const now = new Date();
   // The same rows as the procedures overview, so its search and filters narrow the deadlines too.
-  UP = d ? filtered(d, FP).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
+  UP = d ? filtered(d, FP, false).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
   const narrowed = !!d && (!!FP.q.trim() || FP.sig !== 'any' || !!FP.st || (FP.mine && canNarrow(d)));
   $('#pl-dflt').textContent = narrowed ? 'Prikazani su samo postupci koji odgovaraju pretrazi i filterima postupaka sa Pregleda.' : '';
   $('#pl-icsall').hidden = !UP.length;
@@ -848,18 +950,31 @@ flt.addEventListener('change', (e) => {
   if (el.id === 'fs') F.sig = el.value;
   else if (el.id === 'fst') F.st = el.value;
   else if (el.id === 'fm') { FP.mine = FC.mine = P.onlyFollowed = el.checked; savePrefs(); }
-  else return;
+  else if (el.id === 'fper') {
+    P.meseci = Number(el.value) || 3;
+    savePrefs();
+    if (KIND === 'c' && !FILE) { void setKind('c'); return; }
+    SHOW = 100;
+    renderMeta();
+    renderResults();
+    return;
+  } else return;
   refilter();
 }, opts);
 
-async function setKind(k: 'p' | 'c') {
+// The loaded contracts are for other months than the period asks for.
+const contractsStale = () => !!CONTRACTS && !!CINDEX && !CINDEX.rows && CONTRACTS_N !== periodFor('c');
+async function setKind(k: 'p' | 'c'): Promise<void> {
   KIND = k;
   SHOW = 100;
+  if (k === 'c' && contractsStale()) { CONTRACTS = null; contractsLoading = null; }
   const loading = k === 'c' && !CONTRACTS ? loadContracts() : null;
   renderAnalysis();
   if (loading) {
     await loading;
-    if (KIND === 'c') renderAnalysis();
+    if (KIND !== 'c') return;
+    if (contractsStale()) return setKind('c'); // the period changed while loading
+    renderAnalysis();
   }
 }
 $('#pl-kind').addEventListener('click', (e) => {

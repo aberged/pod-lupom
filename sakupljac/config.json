@@ -1,6 +1,7 @@
 {
-  "dana": 120,
+  "meseci": 12,
   "pauzaIzmeduZahtevaSekundi": 60,
+  "popunjavanjaPoPokretanju": 2,
   "teritorije": [
     {
       "slug": "novi-sad",

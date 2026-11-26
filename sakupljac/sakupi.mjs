@@ -9,8 +9,9 @@
 //     by the seat of the contracting authority;
 //   - contracts (the contract register, "Registar ugovora"): one export for the
 //     whole country of what was published or changed since the last run, split
-//     into territories here by the authority's seat. A territory without
-//     history is filled once, in exports of up to 80 authorities each;
+//     into territories here by the authority's seat. A new territory first gets
+//     the last three months, then its history goes back a month per window, a
+//     few windows per run, in exports of up to 80 authorities each;
 //   - reference lists (authorities with their seat, exemption legal bases):
 //     refreshed weekly.
 // The portal answers 429 after a handful of page loads in a few minutes, so
@@ -19,7 +20,10 @@
 // Output (published to GitHub Pages by the workflow):
 //   site/data/index.json             territories and when each was fetched
 //   site/data/<slug>.json            {meta, rows}: procedures of one territory
-//   site/data/<slug>-ugovori.json    {meta, rows}: contracts of one territory
+//   site/data/<slug>-ugovori.json    {meta}: the territory's contracts; meta.meseci
+//                                    lists the monthly files
+//   site/data/<slug>-ugovori-YYYY-MM.json  contracts last published or changed
+//                                    in that month, packed in columns (see pack)
 //   site/data/sifarnici.json         reference lists, reused for a week
 //   site/index.html                  a small human-readable index
 //
@@ -38,16 +42,21 @@ const SITE = path.resolve(here, '..', 'site');
 const DATA = path.join(SITE, 'data');
 const PORTAL = (process.env.PORTAL_URL || 'https://jnportal.ujn.gov.rs/').replace(/\/?$/, '/');
 const KONTAKT = (process.env.SAKUPLJAC_KONTAKT || '').trim();
-const PAGES_URL = (process.env.PAGES_URL || derivePagesUrl()).replace(/\/?$/, '/');
+const PAGES_URL = (process.env.PAGES_URL || derivePagesUrl()).replace(/^(.+?)\/?$/, '$1/'); // '' stays ''
 const CHROME_PATH = process.env.CHROME_PATH || undefined; // local testing only
-const CONFIG = JSON.parse(await readFile(path.join(here, process.env.SAKUPLJAC_CONFIG || 'config.json'), 'utf8'));
+const CONFIG = JSON.parse(await readFile(path.resolve(here, process.env.SAKUPLJAC_CONFIG || 'config.json'), 'utf8'));
 
 const DAY = 864e5;
 const PAUSE = (Number(CONFIG.pauzaIzmeduZahtevaSekundi ?? CONFIG.pauzaIzmeduTeritorijaSekundi) || 60) * 1000;
 const UGOVORI = CONFIG.ugovori !== false;
-const FILLS_PER_RUN = Number(CONFIG.popunjavanjaPoPokretanju ?? 1);
+// The archive: this calendar month and the ones before it, 12 in all by default.
+const MONTHS = Math.min(Math.max(Math.round(Number(CONFIG.meseci) || 12), 1), 24);
+// Monthly windows of contract history filled per run, over all territories.
+const FILLS_PER_RUN = Number(CONFIG.popunjavanjaPoPokretanju ?? 2);
+// A new territory first gets the months the app shows by default: this one and the two before.
+const FIRST_MONTHS = 3;
 const LISTS_TTL = 7 * DAY;
-// Past this gap the country-wide export would be too big; the territory is filled again instead.
+// Past this gap the country-wide export would be too big; the territory starts over instead.
 const MAX_GAP = 7 * DAY;
 // Authorities per filling export: 80 PIBs keep the filter near 6 KB in the URL, which the portal accepts.
 const CHUNK = 80;
@@ -102,13 +111,21 @@ const compact = (keep) => (row) => (keep.some((k) => k in row)
   ? Object.fromEntries(keep.filter((k) => row[k] != null && row[k] !== '' && row[k] !== false).map((k) => [k, row[k]]))
   : row);
 
+// The earlier run's file on GitHub Pages, or null when it is not there (404).
+// Any other failure stops the run: publishing without what was kept would
+// delete it, while a failed run leaves the published site as it was.
 async function previous(file) {
   if (!PAGES_URL) return null;
-  try {
-    const res = await fetch(`${PAGES_URL}data/${file}`, { headers: { 'cache-control': 'no-cache' } });
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(`${PAGES_URL}data/${file}`, { headers: { 'cache-control': 'no-cache' } });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      if (i >= 3) throw new Error(`Prethodni ${file} nije učitan sa ${PAGES_URL}: ${err.message}`);
+      await sleep(5000 * i);
+    }
   }
 }
 
@@ -302,15 +319,15 @@ async function referenceLists(browser) {
 /* ---------- contracts ---------- */
 
 // One row per contract: the newest version wins, and only the territory's
-// authorities within the window stay.
-function merge(oldRows, newRows, ids, sinceDay) {
+// authorities within the archive stay.
+function merge(oldRows, newRows, ids, startDay) {
   const byId = new Map();
   for (const r of [...oldRows, ...newRows]) {
     const o = byId.get(r.Id);
     if (!o || String(r.LastPublishedAt || '') >= String(o.LastPublishedAt || '')) byId.set(r.Id, r);
   }
   return [...byId.values()]
-    .filter((r) => ids.has(r.ContractCAId) && String(r.LastPublishedAt || '') >= sinceDay)
+    .filter((r) => ids.has(r.ContractCAId) && String(r.LastPublishedAt || '') >= startDay)
     .sort((a, b) => String(b.LastPublishedAt).localeCompare(String(a.LastPublishedAt)));
 }
 
@@ -321,22 +338,90 @@ function chunks(list, size) {
   return Array.from({ length: n }, (_, i) => list.slice(i * len, (i + 1) * len));
 }
 
-async function contracts(browser, since) {
-  const sinceDay = isoDay(since);
+// "2026-11-01" for `back` months before the month of `d`.
+const monthStart = (d, back = 0) => isoDay(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - back, 1)));
+// The first day of the month before `day`: "2026-07-29" → "2026-07-01", "2026-07-01" → "2026-06-01".
+const monthBefore = (day) => monthStart(new Date(Date.parse(day) - DAY));
+const later = (a, b) => (a > b ? a : b);
+const monthOf = (r) => String(r.LastPublishedAt || '').slice(0, 7);
+
+// Monthly files keep each buyer and supplier name once: rows are arrays in
+// the order of `cols`, buyers are looked up by ContractCAId and supplier names
+// by PIB. ContractorName stays in a row only when it differs from that PIB's
+// name (joint bids) or there is no PIB. The app undoes this in its own unpack.
+const PACKED = KEEP_C.filter((k) => k !== 'CAName' && k !== 'CAIdentificationNumber');
+function pack(rows) {
+  const narucioci = {}, dobavljaci = {};
+  for (const r of rows) {
+    if (r.ContractCAId != null && !narucioci[r.ContractCAId]) narucioci[r.ContractCAId] = [r.CAName ?? null, r.CAIdentificationNumber ?? null];
+    const pib = r.ContractorIdentificationNumber;
+    if (pib && r.ContractorName && !(pib in dobavljaci)) dobavljaci[pib] = r.ContractorName;
+  }
+  const cell = (r, k) => (k === 'ContractorName' && dobavljaci[r.ContractorIdentificationNumber] === r.ContractorName ? null : r[k] ?? null);
+  return { cols: PACKED, narucioci, dobavljaci, rows: rows.map((r) => PACKED.map((k) => cell(r, k))) };
+}
+function unpack(doc) {
+  if (!doc || !Array.isArray(doc.rows)) return [];
+  if (!Array.isArray(doc.cols)) return doc.rows; // the single file of the earlier version
+  const { cols, narucioci = {}, dobavljaci = {} } = doc;
+  return doc.rows.map((a) => {
+    const r = {};
+    cols.forEach((k, i) => { if (a[i] != null) r[k] = a[i]; });
+    const [name, pib] = narucioci[r.ContractCAId] || [];
+    if (name != null) r.CAName = name;
+    if (pib != null) r.CAIdentificationNumber = pib;
+    if (r.ContractorName == null && dobavljaci[r.ContractorIdentificationNumber]) r.ContractorName = dobavljaci[r.ContractorIdentificationNumber];
+    return r;
+  });
+}
+
+// The territory's contracts as the earlier run published them: the index and
+// every monthly file it lists, or the single file of the earlier version.
+async function previousContracts(slug) {
+  const idx = await previous(`${slug}-ugovori.json`);
+  if (!idx?.meta) return null;
+  if (Array.isArray(idx.rows)) return { meta: idx.meta, rows: idx.rows };
+  const rows = [], osnovi = {};
+  for (const m of idx.meta.meseci || []) {
+    const doc = await previous(m.file);
+    if (!doc) throw new Error(`Prethodni ${m.file} nedostaje, a indeks ${slug}-ugovori.json ga navodi`);
+    rows.push(...unpack(doc));
+    Object.assign(osnovi, doc.meta?.osnovi);
+  }
+  return { meta: { ...idx.meta, osnovi: { ...idx.meta.osnovi, ...osnovi } }, rows };
+}
+
+// Contracts of the territory's authorities published or changed in [from, to)
+// (to = null: until now), in exports of up to 80 authorities. Rows count only
+// when every export of the window succeeded.
+async function fillWindow(browser, x, from, to) {
+  const rows = [];
+  let done = 0;
+  for (const part of chunks(x.pibs, CHUNK)) {
+    const label = `${x.t.slug}: ugovori od ${from}${to ? ` do ${to}` : ''}, naručioci ${done + 1}–${done + part.length} od ${x.pibs.length}`;
+    const filter = andC(['LastPublishedAt', '>=', from], to ? ['LastPublishedAt', '<', to] : null, orC('CAIdentificationNumber', part, '='));
+    const r = await attempt(label, () => exportGrid(browser, label, 'contracts', filter, { complete: true }));
+    if (!r.result) return { rows: [], error: r.error };
+    rows.push(...r.result.rows.map(compact(KEEP_C)));
+    done += part.length;
+  }
+  return { rows, error: '' };
+}
+
+async function contracts(browser, start) {
   const lists = await referenceLists(browser);
   const terr = [];
   for (const t of CONFIG.teritorije) {
-    const prev = await previous(`${t.slug}-ugovori.json`);
-    const m = prev && Array.isArray(prev.rows) ? prev.meta || {} : null;
-    const continuous = !!m && Date.now() - Date.parse(m.sinhronizovano) <= MAX_GAP;
+    const prev = await previousContracts(t.slug);
+    const m = prev?.meta;
+    const continuous = !!m && Date.now() - Date.parse(m.sinhronizovano) <= MAX_GAP && !!m.od && normSet(m.mesta) === normSet(t.mesta);
     const want = new Set((t.mesta || []).map(norm));
     const buyers = lists.narucioci ? lists.narucioci.filter((b) => want.has(norm(b[2]))) : [];
     if (lists.narucioci && !buyers.length) log(`${t.slug}: nijedan naručilac nema sedište u mestima teritorije`);
     terr.push({
-      t, prev: m ? prev : null, continuous,
+      t, prev, continuous, od: continuous ? later(String(m.od), start) : null, back: [], backError: '',
       ids: new Set(buyers.map((b) => b[0])),
       pibs: [...new Set(buyers.map((b) => b[1]).filter(Boolean))],
-      filled: continuous && !!m.popunjeno && String(m.od) <= sinceDay && normSet(m.mesta) === normSet(t.mesta),
     });
   }
 
@@ -351,19 +436,28 @@ async function contracts(browser, since) {
     else daily.error = r.error;
   }
 
-  // Territories without history are filled from the start of the window, a few per run.
+  // A few monthly windows per run: new territories get the last months first,
+  // then the others go back one month at a time, in turns.
+  let budget = FILLS_PER_RUN;
   if (lists.narucioci) {
-    for (const x of terr.filter((y) => !y.filled).slice(0, FILLS_PER_RUN)) {
-      if (stop) break;
-      x.fill = { rows: [], at: new Date().toISOString(), error: '' };
-      let done = 0;
-      for (const part of chunks(x.pibs, CHUNK)) {
-        const label = `${x.t.slug}: ugovori, naručioci ${done + 1}–${done + part.length} od ${x.pibs.length}`;
-        const filter = andC(['LastPublishedAt', '>=', sinceDay], orC('CAIdentificationNumber', part, '='));
-        const r = await attempt(label, () => exportGrid(browser, label, 'contracts', filter, { complete: true }));
-        if (!r.result) { x.fill.error = r.error; break; }
-        x.fill.rows.push(...r.result.rows.map(compact(KEEP_C)));
-        done += part.length;
+    for (const x of terr.filter((y) => !y.continuous)) {
+      if (stop || budget <= 0) break;
+      budget--;
+      const from = later(monthStart(new Date(), FIRST_MONTHS - 1), start);
+      x.fill = { at: new Date().toISOString(), from, ...await fillWindow(browser, x, from, null) };
+    }
+    let more = true;
+    while (more && budget > 0 && !stop) {
+      more = false;
+      for (const x of terr) {
+        if (!x.continuous || x.backError || x.od <= start || budget <= 0 || stop) continue;
+        budget--;
+        const from = later(monthBefore(x.od), start);
+        const r = await fillWindow(browser, x, from, x.od);
+        if (r.error) { x.backError = r.error; continue; }
+        x.back.push(...r.rows);
+        x.od = from;
+        more = true;
       }
     }
   }
@@ -372,47 +466,70 @@ async function contracts(browser, since) {
   for (const x of terr) {
     const { t, prev } = x;
     const file = `${t.slug}-ugovori.json`;
-    const fresh = [];
-    let synced = x.continuous ? prev.meta.sinhronizovano : undefined;
-    let ok = false, error = '';
+    // Without the reference lists the territory's authorities are unknown, so the old rows stay as they are.
+    const ids = lists.narucioci ? x.ids : new Set((prev?.rows || []).map((r) => r.ContractCAId));
+    let rows = null, od = null, synced = null, fresh = 0, ok = false, error = '';
     if (x.continuous) {
+      const add = [...x.back];
       if (daily.rows) {
-        fresh.push(...daily.rows.filter((r) => x.ids.has(r.ContractCAId)));
+        add.push(...daily.rows.filter((r) => x.ids.has(r.ContractCAId)));
         synced = daily.at;
         ok = true;
-      } else error = daily.error;
+      } else {
+        synced = prev.meta.sinhronizovano;
+        error = daily.error;
+      }
+      rows = merge(prev.rows, add, ids, start);
+      fresh = add.length;
+      od = x.od;
+    } else if (x.fill && !x.fill.error) {
+      rows = merge([], x.fill.rows, x.ids, start);
+      fresh = x.fill.rows.length;
+      od = x.fill.from;
+      synced = x.fill.at;
+      ok = true;
+    } else {
+      error = x.fill?.error || lists.error || stop || 'čeka na popunjavanje istorije';
+      if (prev) {
+        rows = merge(prev.rows, [], ids, start);
+        od = later(String(prev.meta.od || start), start);
+        synced = prev.meta.sinhronizovano ?? null;
+      }
     }
-    if (x.fill) {
-      fresh.push(...x.fill.rows);
-      if (!x.fill.error) { synced = x.fill.at; ok = true; } else error ||= x.fill.error;
-    }
-    if (!x.continuous && !x.fill) error ||= lists.error || stop || 'čeka na popunjavanje istorije';
-    const filled = x.filled || (!!x.fill && !x.fill.error);
-    const entry = { file: `data/${file}`, ok, popunjeno: filled };
-    if (!prev && !fresh.length && !ok) {
+    const popunjeno = !!od && od <= start;
+    const entry = { file: `data/${file}`, ok, popunjeno };
+    if (!rows) {
       entries.push({ ...entry, count: 0, preuzeto: null, greska: error });
       log(`${t.slug}: nema ni novih ni starih ugovora (${error})`);
       continue;
     }
-    // Without the reference lists the territory's authorities are unknown, so the old rows stay as they are.
-    const ids = lists.narucioci ? x.ids : new Set((prev?.rows || []).map((r) => r.ContractCAId));
-    const rows = merge(prev?.rows || [], fresh, ids, sinceDay);
     const allBases = lists.osnovi || prev?.meta?.osnovi || {};
-    const osnovi = {};
-    for (const r of rows) if (r.ExemptionLegalBaseId != null && allBases[r.ExemptionLegalBaseId]) osnovi[r.ExemptionLegalBaseId] = allBases[r.ExemptionLegalBaseId];
-    const doc = {
-      meta: {
-        slug: t.slug, naziv: t.naziv, oblast: t.oblast || '', mesta: t.mesta || [], od: sinceDay,
-        preuzeto: ok ? new Date().toISOString() : prev?.meta?.preuzeto ?? null,
-        sinhronizovano: synced, popunjeno: filled, narucilaca: lists.narucioci ? x.ids.size : prev?.meta?.narucilaca,
-        izvor: 'Portal javnih nabavki, Registar ugovora', osnovi,
-        zastarelo: !ok, ...(ok ? {} : { greska: error }),
-      },
-      rows,
+    const byMonth = new Map();
+    for (const r of rows) {
+      const k = monthOf(r);
+      if (!byMonth.has(k)) byMonth.set(k, []);
+      byMonth.get(k).push(r);
+    }
+    const meseci = [];
+    for (const [mesec, list] of [...byMonth].sort((a, b) => b[0].localeCompare(a[0]))) {
+      const name = `${t.slug}-ugovori-${mesec}.json`;
+      const osnovi = {};
+      for (const r of list) if (r.ExemptionLegalBaseId != null && allBases[r.ExemptionLegalBaseId]) osnovi[r.ExemptionLegalBaseId] = allBases[r.ExemptionLegalBaseId];
+      await writeFile(path.join(DATA, name), JSON.stringify({ meta: { slug: t.slug, mesec, count: list.length, osnovi }, ...pack(list) }));
+      meseci.push({ mesec, file: name, count: list.length });
+    }
+    const meta = {
+      slug: t.slug, naziv: t.naziv, oblast: t.oblast || '', mesta: t.mesta || [], od,
+      preuzeto: ok ? new Date().toISOString() : prev?.meta?.preuzeto ?? null,
+      sinhronizovano: synced, popunjeno, narucilaca: lists.narucioci ? x.ids.size : prev?.meta?.narucilaca,
+      izvor: 'Portal javnih nabavki, Registar ugovora', count: rows.length, meseci,
+      zastarelo: !ok, ...(ok ? {} : { greska: error }),
     };
-    await writeFile(path.join(DATA, file), JSON.stringify(doc));
-    entries.push({ ...entry, count: rows.length, preuzeto: doc.meta.preuzeto, ...(ok ? {} : { greska: error }) });
-    log(`${t.slug}: sačuvano ${rows.length} ugovora (${fresh.length} iz ovog pokretanja${filled ? '' : ', istorija nije popunjena'}${ok ? '' : `, zastarelo: ${error}`})`);
+    await writeFile(path.join(DATA, file), JSON.stringify({ meta }));
+    entries.push({ ...entry, count: rows.length, preuzeto: meta.preuzeto, ...(ok ? {} : { greska: error }) });
+    const notes = [`${fresh} iz ovog pokretanja`, popunjeno ? '' : `istorija od ${od}, popunjava se`, x.backError ? `popunjavanje: ${x.backError}` : '', ok ? '' : `zastarelo: ${error}`];
+    const word = meseci.length % 10 === 1 && meseci.length % 100 !== 11 ? 'mesecu' : 'meseci';
+    log(`${t.slug}: sačuvano ${rows.length} ugovora u ${meseci.length} ${word} (${notes.filter(Boolean).join(', ')})`);
   }
   if (lists.narucioci) await writeFile(path.join(DATA, 'sifarnici.json'), JSON.stringify(lists));
   return entries;
@@ -437,14 +554,13 @@ function indexHtml(index) {
 
 async function main() {
   await mkdir(DATA, { recursive: true });
-  const dana = Number(CONFIG.dana) || 120;
-  const since = new Date(Date.now() - dana * DAY);
+  const start = monthStart(new Date(), MONTHS - 1);
   const browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
-  const index = { generated: new Date().toISOString(), portal: PORTAL, dana, teritorije: [] };
+  const index = { generated: new Date().toISOString(), portal: PORTAL, meseci: MONTHS, od: start, teritorije: [] };
   try {
-    index.teritorije = await procedures(browser, since);
+    index.teritorije = await procedures(browser, new Date(start));
     if (UGOVORI) {
-      const c = await contracts(browser, since);
+      const c = await contracts(browser, start);
       index.teritorije.forEach((e, i) => { e.ugovori = c[i]; });
     }
   } finally {
@@ -452,7 +568,6 @@ async function main() {
   }
   await writeFile(path.join(DATA, 'index.json'), JSON.stringify(index, null, 1));
   await writeFile(path.join(SITE, 'index.html'), indexHtml(index));
-  await writeFile(path.join(SITE, '.nojekyll'), '');
   if (stop) log(`Portal je odbio pristup (${stop}); ostalo nije ni pokušano.`);
   // Publish only when there is something to publish.
   if (!index.teritorije.some((t) => t.count > 0 || t.ok || t.ugovori?.count > 0)) process.exit(1);

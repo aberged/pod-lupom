@@ -93,7 +93,7 @@
 .pl-more { display: flex; justify-content: center; margin: 14px 0; }
 .pl-empty { padding: 24px; text-align: center; color: var(--mut); border: 1.5px dashed var(--line); border-radius: 12px; }
 .pl-import { margin-top: 22px; }
-.pl-chk[hidden], .pl-import[hidden] { display: none; }
+.pl-chk[hidden], .pl-import[hidden], .pl-f[hidden] { display: none; }
 .pl-import summary { cursor: pointer; font-weight: 600; color: var(--vio); }
 .pl-drop { border: 2px dashed var(--vio); border-radius: 12px; padding: 18px; margin-top: 10px; display: grid; gap: 8px; justify-items: start; background: var(--lil); }
 .pl-drop.over { background: var(--bg); }
