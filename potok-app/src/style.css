@@ -75,6 +75,15 @@
 .pl-bar span:last-of-type { white-space: nowrap; color: var(--mut); }
 .pl-filters { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; margin: 14px 0 6px; }
 .pl-filters > * { flex: 1 1 170px; } .pl-filters > :first-child { flex: 2 1 260px; } .pl-filters > .pl-chk { flex: 0 1 auto; }
+.pl-ac { position: relative; }
+.pl-ac ul { position: absolute; left: 0; top: 100%; width: max(100%, min(460px, calc(100vw - 32px))); z-index: 10; margin: 3px 0 0; padding: 4px; list-style: none; max-height: 320px; overflow-y: auto; background: var(--bg); border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
+.pl-ac ul[hidden] { display: none; }
+.pl-ac li { display: grid; grid-template-columns: 5.4em minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 400; color: var(--ink); }
+.pl-ac li:hover, .pl-ac li[aria-selected=true] { background: var(--lil); }
+.pl-ac li b { font-variant-numeric: tabular-nums; }
+.pl-ac li span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.pl-ac li i, .pl-ac li em { color: var(--mut); }
+.pl-ac li em { font-style: normal; font-size: 12.5px; white-space: nowrap; }
 .pl-chk { display: flex; gap: 8px; align-items: center; min-height: 40px; font-size: 14px; }
 .pl-chk input { width: 18px; height: 18px; accent-color: var(--vio); }
 .pl-scroll { overflow-x: auto; }

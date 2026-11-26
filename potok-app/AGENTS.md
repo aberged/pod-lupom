@@ -69,6 +69,10 @@ Pod lupom: građanski pregled javnih nabavki. Čita JSON koji sakupljač (`../sa
   - Kod ugovora se preuzimaju samo mesečni fajlovi za izabrane mesece. Kešira ih `MONTH_CACHE`, a ponovni `prepare` računa signale nad izabranim skupom.
   - Ponuđeni meseci kreću od `meta.od`.
 - Pretraga i filteri na Pregledu važe za sve iz istih redova (`filtered`): zbirne vrednosti, dva spiska „Najveći…“ i tabelu. Postupci i ugovori imaju odvojene filtere (`FP`, `FC`; `F` je trenutni), a kartica „Rokovi“ uvek koristi postupke i `FP`.
+- Polje „CPV“ (`#fcpv`, `F.cpv`) filtrira po prefiksu šifre kad počinje ciframa, a inače po tekstu u nazivu CPV-a. Pun kod gubi nule sa kraja (`45200000` je grupa `452`, `cpvPrefix`). Izabran predlog upisuje šifru i naziv („45 – Građevinski radovi“), pa se šifra čita iz početka polja.
+  - Predlozi broje redove koji prolaze ostale filtere (`cpvIndex`, kešira se dok se oni i podaci ne promene). Prazno polje nudi odeljke, cifre nude nivoe ispod prefiksa i najčešće pune kodove, a slova kodove i odeljke po nazivu.
+  - Nazivi odeljaka su u `CPV_DIV`, a ostali nazivi dolaze iz redova. Za nivo bez sopstvenog koda u podacima prikazuje se najčešći kod ispod njega kao primer.
+  - Dugme „Svi sa ovim CPV“ u detaljima reda upisuje prvih 5 cifara, isti ključ kao signali „Ponavljanje“ i „Deljenje kroz izuzeća“.
 - Fajl postupaka: `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, url, ukupnoNaPortalu, zastarelo, greska, ugovori}, rows: [polja tabele „Postupci“ sa Portala]}`.
 - Indeks ugovora (`<slug>-ugovori.json`): `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, sinhronizovano, popunjeno, narucilaca, count, zastarelo, greska, meseci: [{mesec: "GGGG-MM", file, count}]}}`, bez redova.
 - Mesečni fajl ugovora (`<slug>-ugovori-GGGG-MM.json`) ima ugovore čiji je `LastPublishedAt` u tom mesecu, u sažetom obliku: `{meta: {slug, mesec, count, osnovi: {id: tekst}}, cols: [polja], rows: [[vrednosti po cols]], narucioci: {ContractCAId: [CAName, CAIdentificationNumber]}, dobavljaci: {PIB: ContractorName}}`. `unpack` ga vraća u redove sa poljima Registra (par funkciji `pack` u `../sakupljac/sakupi.mjs`).

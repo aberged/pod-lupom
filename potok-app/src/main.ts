@@ -165,6 +165,62 @@ for (const k in ALIAS) AL[k] = ALIAS[k].map(nkey);
 // portal's legal base id: [goods and services, works], in dinars without VAT.
 const BELOW: Record<number, [number, number, string]> = { 142: [1e6, 3e6, 'čl. 27 tač. 1 ZJN'], 162: [15e6, 15e6, 'čl. 27 tač. 3 ZJN'] };
 const isExempt = (r: Row) => r.exb != null || r.pt === 11;
+// CPV divisions (the first two digits), named as on the portal; shown through lat() like r.cpv.
+const CPV_DIV: Record<string, string> = {
+  '03': 'Пољопривредни производи, производи пољопривредних газдинстава, рибарства, шумарства и сродни производи',
+  '09': 'Нафтни деривати, гориво, електрична енергија и други извори енергије',
+  '14': 'Рударство, основни метали и сродни производи',
+  '15': 'Храна, пиће, дуван и сродни производи',
+  '16': 'Пољопривредне машине',
+  '18': 'Одећа, обућа, пртљаг и прибор',
+  '19': 'Кожа и текстилне тканине, пластични и гумени материјали',
+  '22': 'Штампани материјал и сродни производи',
+  '24': 'Хемијски производи',
+  '30': 'Канцеларијске и рачунарске машине, опрема и залихе осим намештаја и пакета програмске подршке',
+  '31': 'Електричне машине, апарати, опрема и потрошни материјал; расвета',
+  '32': 'Радио, телевизијска, комуникациона и сродна опрема',
+  '33': 'Медицинска опрема, фармацеутски производи и производи за личну негу',
+  '34': 'Опрема и помоћни производи за превоз',
+  '35': 'Опрема за обезбеђење, гашење пожара, полицију и одбрану',
+  '37': 'Музички инструменти, спортска роба, игре, играчке, производи ручног рада, уметнички материјали и прибор',
+  '38': 'Лабораторијска, оптичка и прецизна опрема (осим наочара)',
+  '39': 'Намештај (укључујући канцеларијски), унутрашња опрема, уређаји за домаћинство (осим расвете) и средства за чишћење',
+  '41': 'Сакупљена и пречишћена вода',
+  '42': 'Индустријске машине',
+  '43': 'Машине за рударство, вађење камена и грађевинска опрема',
+  '44': 'Грађевинске конструкције и материјали; помоћни производи у грађевинарству (изузев електричних апарата)',
+  '45': 'Грађевински радови',
+  '48': 'Програмски пакети и информациони системи',
+  '50': 'Услуге одржавања и поправки',
+  '51': 'Услуге инсталирања (осим софтвера)',
+  '55': 'Услуге хотела, ресторана и трговине на мало',
+  '60': 'Услуге превоза (изузев превоза отпада)',
+  '63': 'Пратеће и помоћне услуге превоза; услуге превозних агенција',
+  '64': 'Поштанске и телекомуникационе услуге',
+  '65': 'Комуналне услуге',
+  '66': 'Финансијске услуге и услуге осигурања',
+  '70': 'Услуге у области некретнина',
+  '71': 'Архитектонске, грађевинске, инжењерске и инспекцијске услуге',
+  '72': 'Услуге информационе технологије: саветодавне услуге, израда апликација, интернет и подршка',
+  '73': 'Услуге истраживања и развоја и пратеће саветодавне услуге',
+  '75': 'Услуге државне управе, одбране и социјалног осигурања',
+  '76': 'Услуге у вези са нафтном и гасном индустријом',
+  '77': 'Услуге у области пољопривреде, шумарства, хортикултуре, аквакултуре и пчеларства',
+  '79': 'Пословне услуге: право, маркетинг, саветовање, запошљавање, штампање и обезбеђење',
+  '80': 'Услуге образовања и стручног оспособљавања',
+  '85': 'Здравствене и социјалне услуге',
+  '90': 'Услуге канализације, одношења смећа, чишћења и очувања животне средине',
+  '92': 'Услуге у области рекреације, културе и спорта',
+  '98': 'Остале јавне, друштвене и личне услуге',
+};
+// The 8-digit code, also from the "45233161-6" form of imported files.
+const cpvCode = (r: Row) => (r.cpv.match(/\d{8}/) || [''])[0];
+// The leading digits of the CPV field: a code prefix. A full code loses its trailing zeros
+// down to the division, since "45200000" is the group "452".
+function cpvPrefix(s: string) {
+  const d = (s.match(/^\s*(\d{1,8})/) || ['', ''])[1];
+  return d.length === 8 ? d.replace(/0+$/, '').padEnd(2, '0') : d;
+}
 const SIGLAB: Record<string, string> = { bez: 'Bez javnog poziva', rok: 'Rok za ponude', rep: 'Ponavljanje istog predmeta', prag: 'Tik ispod praga', praz: 'Rok preko praznika', zzp: 'Zahtev za zaštitu prava', obu: 'Obustavljen, poništen, odustanak', izm: 'Izmena ugovora', dom: 'Dominantan dobavljač', izp: 'Izuzeće ispod praga, vrednost iznad', del: 'Deljenje kroz izuzeća', izu: 'Bez postupka, po izuzeću', rea: 'Realizovano više od ugovorenog' };
 const SIGINFO: [string, string, string, string][] = [
   ['Bez javnog poziva', 'Vrsta postupka je pregovarački bez objavljivanja javnog poziva.', 'Nema otvorene konkurencije; naručilac poziva koga želi.', 'čl. 61 ZJN'],
@@ -444,10 +500,11 @@ let SHOW = 100;
 let SEL: Row | null = null;
 let UP: Row[] = [];
 let SETUP_OPEN = false;
-type Filters = { q: string; sig: string; st: string; mine: boolean };
+// `cpv`: the raw CPV field, a code prefix when it starts with digits, otherwise text in the CPV label.
+type Filters = { q: string; sig: string; st: string; mine: boolean; cpv: string };
 // Procedures and contracts keep their own filters; the deadlines always use the procedures' ones.
-const FP: Filters = { q: '', sig: 'any', st: '', mine: P.onlyFollowed };
-const FC: Filters = { q: '', sig: 'any', st: '', mine: P.onlyFollowed };
+const FP: Filters = { q: '', sig: 'any', st: '', mine: P.onlyFollowed, cpv: '' };
+const FC: Filters = { q: '', sig: 'any', st: '', mine: P.onlyFollowed, cpv: '' };
 let F = FP;
 const current = () => FILE || (KIND === 'c' ? CONTRACTS : SOURCE);
 const places = () => SOURCE?.meta.mesta || [];
@@ -663,11 +720,13 @@ const stOf = (d: Dataset, r: Row) => (d.kind === 'p' ? r.st : r.cst);
 // `period`: the procedures' months (the contracts are loaded for them already); not for the deadlines.
 function filtered(d: Dataset, f: Filters = F, period = true) {
   const q = norm(f.q);
+  const cp = cpvPrefix(f.cpv), ct = cp ? '' : norm(f.cpv);
   const from = period && d.kind === 'p' && periodOn(d) ? monthStart(periodFor('p') - 1) : null;
   return d.rows
     .filter((r) => (!from || !r.pub || r.pub >= from)
       && (!f.mine || !canNarrow(d) || r.mine || (d.fromFile && r.terr))
       && (!q || norm(`${r.name} ${r.buyer} ${r.supplier} ${r.cpv}`).includes(q))
+      && (cp ? cpvCode(r).startsWith(cp) : !ct || norm(r.cpv).includes(ct))
       && (f.sig === 'any' || (f.sig === 'some' ? r.lvl > 0 : f.sig === 'hi' ? r.lvl === 3 : f.sig === 'new' ? r.fresh : f.sig === 'exe' ? isExempt(r) : r.sig.some((s) => s.k === f.sig)))
       && (!f.st || String(stOf(d, r)) === f.st))
     .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.lvl - a.lvl || ((b.pub || b.cdate)?.getTime() ?? 0) - ((a.pub || a.cdate)?.getTime() ?? 0));
@@ -721,6 +780,8 @@ function renderAnalysis() {
     $<HTMLSelectElement>('#fper').value = String(periodFor(d.kind));
   }
   $<HTMLInputElement>('#fq').value = F.q;
+  $<HTMLInputElement>('#fcpv').value = F.cpv;
+  closeCpvList();
   $<HTMLSelectElement>('#fs').value = F.sig;
   $<HTMLSelectElement>('#fst').value = F.st;
   renderMineToggle(d);
@@ -732,6 +793,111 @@ function renderMineToggle(d: Dataset | null) {
   $('#fm-l').hidden = !d || !canNarrow(d);
   $('#fm-t').textContent = d?.fromFile ? 'Samo teritorija i naručioci koje pratim' : 'Samo naručioci koje pratim';
   $<HTMLInputElement>('#fm').checked = F.mine;
+}
+
+/* ---------- CPV field with suggestions ---------- */
+// Counts over the rows that pass the other filters, so a suggestion says how many rows it leaves;
+// labels from all the rows. Rebuilt when the dataset or those filters change, not per keystroke.
+// `pre`: rows by every prefix of their code, the count the filter gives for that prefix.
+// `lv`: the real levels. A code that is a level itself (45000000 is the division 45) adds only
+// down to that level, so no "450" shows up for it.
+type CpvIdx = { d: Dataset; key: string; codes: Map<string, number>; pre: Map<string, number>; lv: Set<string>; names: Map<string, string> };
+// `code`: what the list shows, a level ("452") or a full code ("45232140"); `p`: the prefix it filters by.
+type CpvOpt = { code: string; p: string; n: number; label: string; eg: string };
+let CPV_IDX: CpvIdx | null = null;
+let CPV_OPTS: CpvOpt[] = [];
+let CPV_ACT = -1;
+function cpvIndex(d: Dataset) {
+  const key = JSON.stringify([F.q, F.sig, F.st, F.mine, P.buyers, d.kind === 'p' && periodOn(d) ? periodFor('p') : 0]);
+  if (CPV_IDX?.d === d && CPV_IDX.key === key) return CPV_IDX;
+  const codes = new Map<string, number>(), pre = new Map<string, number>(), lv = new Set<string>(), names = new Map<string, string>();
+  for (const r of d.rows) {
+    const c = cpvCode(r);
+    if (c && !names.has(c)) names.set(c, r.cpv.replace(/^\s*\d{8}(-\d)?\s*-?\s*/, '').trim());
+  }
+  for (const r of filtered(d, { ...F, cpv: '' })) {
+    const c = cpvCode(r);
+    if (c) codes.set(c, (codes.get(c) || 0) + 1);
+  }
+  codes.forEach((n, c) => {
+    for (let i = 1; i <= 8; i++) pre.set(c.slice(0, i), (pre.get(c.slice(0, i)) || 0) + n);
+    const q = cpvPrefix(c);
+    for (let i = 2; i <= q.length; i++) lv.add(c.slice(0, i));
+  });
+  return (CPV_IDX = { d, key, codes, pre, lv, names });
+}
+// A prefix's own name: the division's, or that of the code it stands for ("4523" is 45230000).
+const cpvName = (x: CpvIdx, p: string) => (p.length === 2 ? CPV_DIV[p] : x.names.get(p.padEnd(8, '0'))) || '';
+function cpvSuggest(d: Dataset, v: string): CpvOpt[] {
+  const x = cpvIndex(d);
+  const count = (p: string) => x.pre.get(p) || 0;
+  const byCount = (a: [string, number], b: [string, number]) => b[1] - a[1];
+  // The levels of `len` digits under p, most rows first.
+  const level = (p: string, len: number) => [...x.lv].filter((k) => k.length === len && k.startsWith(p)).map((k) => [k, count(k)] as [string, number]).sort(byCount);
+  // The full codes under p, by the rows each one filters (with the codes under it).
+  const full = (p: string) => [...x.codes.keys()].filter((c) => c.startsWith(p)).map((c) => [c, count(cpvPrefix(c))] as [string, number]).sort(byCount);
+  const out: CpvOpt[] = [];
+  const add = (code: string) => {
+    const p = cpvPrefix(code);
+    if (out.some((o) => o.p === p)) return;
+    const n = count(p);
+    if (!n) return;
+    const label = cpvName(x, p);
+    // No row carries the code of this level, so the most common code under it is the example.
+    let eg = '', most = 0;
+    if (!label) x.codes.forEach((k, c) => { if (k > most && c.startsWith(p)) { most = k; eg = x.names.get(c) || ''; } });
+    out.push({ code: code.length === 8 && p.length === 2 ? p : code, p, n, label, eg });
+  };
+  const p = cpvPrefix(v);
+  if (!v.trim()) level('', 2).forEach(([k]) => add(k));
+  else if (p) {
+    if (p.length >= 2) add(p);
+    if (p.length < 5) level(p, Math.max(p.length + 1, 2)).slice(0, p.length < 2 ? 10 : 6).forEach(([k]) => add(k));
+    for (const [c] of full(p)) { if (out.length >= 12) break; add(c); }
+  } else {
+    const t = norm(v);
+    Object.keys(CPV_DIV).filter((k) => norm(CPV_DIV[k]).includes(t)).map((k) => [k, count(k)] as [string, number]).sort(byCount).forEach(([k]) => add(k));
+    full('').filter(([c]) => norm(x.names.get(c)).includes(t)).slice(0, 12).forEach(([c]) => add(c));
+  }
+  return out;
+}
+function renderCpvList() {
+  const inp = $<HTMLInputElement>('#fcpv'), ul = $('#fcpv-list');
+  const d = current();
+  CPV_OPTS = d ? cpvSuggest(d, inp.value) : [];
+  CPV_ACT = -1;
+  ul.innerHTML = CPV_OPTS.map((o, i) => `<li role="option" id="fcpv-o${i}" data-i="${i}" aria-selected="false"><b>${esc(o.code)}${o.code.length < 8 ? '…' : ''}</b><span>${o.label ? esc(lat(o.label)) : o.eg ? `<i>npr. ${esc(lat(o.eg))}</i>` : ''}</span><em>${esc(nf.format(o.n))}</em></li>`).join('');
+  ul.hidden = !CPV_OPTS.length;
+  // The list is wider than the field; near the right edge it opens to the left.
+  ul.style.left = ul.style.right = '';
+  if (!ul.hidden && ul.getBoundingClientRect().right > document.documentElement.clientWidth - 8) { ul.style.left = 'auto'; ul.style.right = '0'; }
+  inp.setAttribute('aria-expanded', String(!ul.hidden));
+  inp.removeAttribute('aria-activedescendant');
+}
+function closeCpvList() {
+  $('#fcpv-list').hidden = true;
+  CPV_ACT = -1;
+  $('#fcpv').setAttribute('aria-expanded', 'false');
+  $('#fcpv').removeAttribute('aria-activedescendant');
+}
+function moveCpv(step: 1 | -1) {
+  const n = CPV_OPTS.length;
+  if (!n) return;
+  CPV_ACT = CPV_ACT < 0 ? (step > 0 ? 0 : n - 1) : (CPV_ACT + step + n) % n;
+  $$('#fcpv-list li').forEach((li, i) => li.setAttribute('aria-selected', String(i === CPV_ACT)));
+  const li = $(`#fcpv-o${CPV_ACT}`);
+  li.scrollIntoView({ block: 'nearest' });
+  $('#fcpv').setAttribute('aria-activedescendant', li.id);
+}
+// The field keeps the name next to the code, so it says what it filters; cpvPrefix reads the code back.
+const cpvValue = (p: string, label: string) => (label ? `${p} – ${lat(label)}` : p);
+function pickCpv(i: number) {
+  const o = CPV_OPTS[i];
+  if (!o) return;
+  $<HTMLInputElement>('#fcpv').value = F.cpv = cpvValue(o.code, o.label);
+  closeCpvList();
+  window.clearTimeout(searchTimer);
+  refilter();
 }
 
 // Totals, the two breakdowns and the table, all over the rows that pass the filters.
@@ -797,7 +963,7 @@ function openDetail(r: Row) {
     <h2 id="pl-dtitle">${esc(lat(r.name))}</h2>
     ${r.sig.length ? r.sig.map((s) => `<div class="pl-sig l${s.l}"><b>${esc(s.t)}</b>${esc(s.d)}</div>`).join('') : '<p class="pl-hint">Nema automatskih signala. To ne znači da je sve u redu, samo da u objavljenim poljima nema upadljivih obrazaca.</p>'}
     <dl>${facts.filter(([, v]) => v && v !== '—').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
-    <div class="pl-row">${url ? `<a class="pl-btn" href="${esc(url)}" target="_blank" rel="noopener">${isP ? 'Otvori na Portalu' : 'Postupak na Portalu'} ↗</a>` : ''}${regUrl ? `<a class="pl-ghost" href="${esc(regUrl)}" target="_blank" rel="noopener">Registar ugovora ↗</a>` : ''}<button class="pl-ghost" type="button" data-tpl="info">Zahtev za informacije</button><button class="pl-ghost" type="button" data-tpl="kjn">Obavesti Kancelariju</button><button class="pl-ghost" type="button" id="pl-follow">Prati naručioca</button></div>`;
+    <div class="pl-row">${url ? `<a class="pl-btn" href="${esc(url)}" target="_blank" rel="noopener">${isP ? 'Otvori na Portalu' : 'Postupak na Portalu'} ↗</a>` : ''}${regUrl ? `<a class="pl-ghost" href="${esc(regUrl)}" target="_blank" rel="noopener">Registar ugovora ↗</a>` : ''}<button class="pl-ghost" type="button" data-tpl="info">Zahtev za informacije</button><button class="pl-ghost" type="button" data-tpl="kjn">Obavesti Kancelariju</button><button class="pl-ghost" type="button" id="pl-follow">Prati naručioca</button>${cpvCode(r) ? '<button class="pl-ghost" type="button" id="pl-samecpv">Svi sa ovim CPV</button>' : ''}</div>`;
   $('#pl-ov').hidden = false;
   $('#pl-x').focus();
 }
@@ -831,7 +997,7 @@ function renderDeadlines() {
   const now = new Date();
   // The same rows as the procedures overview, so its search and filters narrow the deadlines too.
   UP = d ? filtered(d, FP, false).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
-  const narrowed = !!d && (!!FP.q.trim() || FP.sig !== 'any' || !!FP.st || (FP.mine && canNarrow(d)));
+  const narrowed = !!d && (!!FP.q.trim() || !!FP.cpv.trim() || FP.sig !== 'any' || !!FP.st || (FP.mine && canNarrow(d)));
   $('#pl-dflt').textContent = narrowed ? 'Prikazani su samo postupci koji odgovaraju pretrazi i filterima postupaka sa Pregleda.' : '';
   $('#pl-icsall').hidden = !UP.length;
   if (!UP.length) { box.innerHTML = `<div class="pl-empty">${!d ? 'Još nema podataka.' : narrowed ? 'Nijedan rok koji dolazi ne odgovara filterima sa Pregleda.' : 'Nema rokova koji tek dolaze.'}</div>`; return; }
@@ -940,8 +1106,13 @@ const refilter = () => { SHOW = 100; renderResults(); renderDeadlines(); };
 let searchTimer = 0;
 flt.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
-  if (el.id !== 'fq') return;
-  F.q = el.value;
+  if (el.id === 'fq') F.q = el.value;
+  else if (el.id === 'fcpv') {
+    F.cpv = el.value;
+    // Escape and the clear button empty the field without an inputType: close the list then.
+    if (el.value || (e as InputEvent).inputType) renderCpvList(); else closeCpvList();
+  }
+  else return;
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(refilter, 250);
 }, opts);
@@ -960,6 +1131,34 @@ flt.addEventListener('change', (e) => {
     return;
   } else return;
   refilter();
+}, opts);
+// The CPV suggestions: open on focus or click, ↑/↓ and Enter pick, Escape closes.
+const cpvIn = $<HTMLInputElement>('#fcpv'), cpvList = $('#fcpv-list');
+cpvIn.addEventListener('focus', renderCpvList, opts);
+cpvIn.addEventListener('click', () => { if (cpvList.hidden) renderCpvList(); }, opts);
+cpvIn.addEventListener('blur', closeCpvList, opts);
+cpvIn.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (cpvList.hidden) renderCpvList();
+    moveCpv(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Enter' && !cpvList.hidden) {
+    e.preventDefault();
+    if (CPV_ACT >= 0) { pickCpv(CPV_ACT); return; }
+    closeCpvList();
+    window.clearTimeout(searchTimer);
+    refilter();
+  } else if (e.key === 'Escape' && !cpvList.hidden) {
+    // Without this, Escape in a search field also clears it.
+    e.preventDefault();
+    closeCpvList();
+  }
+}, opts);
+// mousedown would move the focus out of the field and close the list before the click lands.
+cpvList.addEventListener('mousedown', (e) => e.preventDefault(), opts);
+cpvList.addEventListener('click', (e) => {
+  const li = (e.target as HTMLElement).closest<HTMLElement>('li[data-i]');
+  if (li) pickCpv(Number(li.dataset.i));
 }, opts);
 
 // The loaded contracts are for other months than the period asks for.
@@ -1006,6 +1205,14 @@ $('#pl-ov').addEventListener('click', (e) => {
     const b = followTerm(SEL.buyer);
     if (!P.buyers.some((x) => norm(x) === norm(b))) { P.buyers.push(b); prefsChanged(); }
     toast('Dodato u naručioce koje pratiš');
+  }
+  // The first five digits, the same "subject" the splitting signals group by.
+  const d = current();
+  if (el.id === 'pl-samecpv' && SEL && d) {
+    const p = cpvCode(SEL).slice(0, 5);
+    cpvIn.value = F.cpv = cpvValue(p, cpvName(cpvIndex(d), p));
+    closeDetail();
+    refilter();
   }
 }, opts);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pl-ov').hidden) closeDetail(); }, opts);
