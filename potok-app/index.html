@@ -37,13 +37,13 @@
           <label class="pl-f">Pretraga (latinica ili ćirilica)<input type="search" id="fq" placeholder="naziv, naručilac, CPV…" autocomplete="off"></label>
           <label class="pl-f">Signal<select id="fs"></select></label>
           <label class="pl-f" id="fst-l">Status<select id="fst"></select></label>
-          <label class="pl-chk"><input type="checkbox" id="fm"> Samo teritorija i moji naručioci</label>
+          <label class="pl-chk" id="fm-l" hidden><input type="checkbox" id="fm"> <span id="fm-t">Samo naručioci koje pratim</span></label>
         </div>
         <label class="pl-f" for="buyers-in">Naručioci koje pratim</label>
         <div class="pl-chips" id="buyers"><input id="buyers-in" type="text" placeholder="npr. Vodovod i kanalizacija Novi Sad…" autocomplete="off"></div>
       </div>
       <div id="pl-ares"></div>
-      <details class="pl-import">
+      <details class="pl-import" id="pl-import" hidden>
         <summary>Uvezi fajl izvezen sa Portala</summary>
         <div class="pl-drop" id="pl-drop">
           <p>Prevuci JSON, XML, XLSX ili CSV izvoz tabele <b>Postupci</b> ili <b>Ugovori</b>. Fajl se obrađuje samo u tvom pregledaču i zamenjuje prikaz dok ga ne ukloniš.</p>

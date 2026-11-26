@@ -61,7 +61,8 @@ Pod lupom: građanski pregled javnih nabavki. Čita JSON koji sakupljač (`../sa
 
 - Izvor podataka je u konfiguraciji aplikacije: `config.data.podLupom = {url}`, adresa jednog `data/<slug>.json`. Postavlja ga urednik (`saveConfig`). `getConfig` radi samo za članove grupe: gost i nečlan dobijaju `not_a_member`, pa za njih važi adresa iz `data-izvor` na `#pl` u `index.html`. Ona važi i za članove dok konfiguracija nema adresu.
 - Aplikacija ne upisuje vrednosti i ne pokreće procese.
-- Praćeni naručioci, filter „Samo teritorija i moji naručioci“ i podaci za dopise stoje u `localStorage` (`podlupom.potok.v1`), samo za tog gledaoca.
+- Praćeni naručioci, filter „Samo naručioci koje pratim“ (`onlyFollowed`) i podaci za dopise stoje u `localStorage` (`podlupom.potok.v1`), samo za tog gledaoca. Filter se vidi tek kad se prati bar jedan naručilac. Redovi sakupljača su već teritorija, pa teritoriju dodatno sužava samo uvezen fajl („Samo teritorija i naručioci koje pratim“).
+- Uvoz fajla izvezenog sa Portala vidi samo urednik aplikacije (`manage` iz `getConfig`).
 - Pregled ima prekidač Postupci / Ugovori (`KIND`). Ugovori se učitavaju tek kad ih neko otvori, iz fajla koji postupci navode u `meta.ugovori` (putanja relativna prema fajlu postupaka). Prekidač se ne vidi ako `meta.ugovori` nema ili je uvezen fajl.
 - Pretraga i filteri na Pregledu važe za sve iz istih redova (`filtered`): zbirne vrednosti, dva spiska „Najveći…“ i tabelu. Postupci i ugovori imaju odvojene filtere (`FP`, `FC`; `F` je trenutni), a kartica „Rokovi“ uvek koristi postupke i `FP`.
 - Fajl postupaka: `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, url, ukupnoNaPortalu, zastarelo, greska, ugovori}, rows: [polja tabele „Postupci“ sa Portala]}`.

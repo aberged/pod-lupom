@@ -24,7 +24,7 @@ type Row = {
   lot: string; no: string; cdate: Date | null; pib: string; supplier: string; final: number | null;
   // contract register only: status, paid so far, value with VAT, currency, exemption legal base, framework agreement, buyer's PIB
   cst: number | null; paid: number | null; vat: number | null; cur: number | null; exb: number | null; fa: string; capib: string;
-  terr: boolean; // the collector already chose it by the buyer's seat
+  terr: boolean; // in the territory: set for the collector's contracts and for rows of an imported file
   sig: Sig[]; lvl: number; mine: boolean; fresh: boolean;
 };
 type Meta = {
@@ -36,7 +36,7 @@ type Meta = {
 };
 type Dataset = { kind: 'p' | 'c'; rows: Row[]; meta: Meta; label: string; fromFile: boolean };
 type IndexEntry = { slug: string; naziv: string; file: string; count: number; preuzeto: string | null; ok: boolean; ugovori?: { count: number } };
-type Prefs = { buyers: string[]; onlyMine: boolean; me: Record<string, string>; seen: Record<string, string> };
+type Prefs = { buyers: string[]; onlyFollowed: boolean; me: Record<string, string>; seen: Record<string, string> };
 
 /* ---------- helpers ---------- */
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -109,7 +109,8 @@ function saveFile(name: string, text: string, type = 'text/plain') {
 
 /* ---------- preferences (this browser only) ---------- */
 const LS = 'podlupom.potok.v1';
-let P: Prefs = { buyers: [], onlyMine: true, me: {}, seen: {} };
+// `onlyFollowed` replaced `onlyMine` (territory or followed), which the collector's rows always passed.
+let P: Prefs = { buyers: [], onlyFollowed: false, me: {}, seen: {} };
 try { P = { ...P, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { /* storage may be unavailable */ }
 const savePrefs = () => { try { localStorage.setItem(LS, JSON.stringify(P)); } catch { /* ignore */ } };
 
@@ -396,19 +397,21 @@ let UP: Row[] = [];
 let SETUP_OPEN = false;
 type Filters = { q: string; sig: string; st: string; mine: boolean };
 // Procedures and contracts keep their own filters; the deadlines always use the procedures' ones.
-const FP: Filters = { q: '', sig: 'any', st: '', mine: P.onlyMine };
-const FC: Filters = { q: '', sig: 'any', st: '', mine: P.onlyMine };
+const FP: Filters = { q: '', sig: 'any', st: '', mine: P.onlyFollowed };
+const FC: Filters = { q: '', sig: 'any', st: '', mine: P.onlyFollowed };
 let F = FP;
 const current = () => FILE || (KIND === 'c' ? CONTRACTS : SOURCE);
 const places = () => SOURCE?.meta.mesta || [];
 
-function matchMine(r: Row) {
-  if (r.terr) return true;
+// The collector's rows are the territory already; only an imported file needs this check.
+function inTerritory(r: Row) {
   const pl = places();
-  if (!pl.length && !P.buyers.length) return true;
   const p = norm(r.place), b = norm(r.buyer);
-  return (!!p && pl.some((x) => norm(x) === p)) || P.buyers.some((x) => b.includes(norm(x))) || (!p && pl.some((x) => b.includes(norm(x))));
+  return (!!p && pl.some((x) => norm(x) === p)) || (!p && pl.some((x) => b.includes(norm(x))));
 }
+const followed = (r: Row) => { const b = norm(r.buyer); return P.buyers.some((x) => b.includes(norm(x))); };
+// Whether the "only followed" checkbox has anything to narrow.
+const canNarrow = (d: Dataset) => P.buyers.length > 0 || (d.fromFile && places().length > 0);
 
 function prepare(kind: 'p' | 'c', rows: Row[], seenKey: string) {
   if (kind === 'p') { rows.forEach((r) => { r.sig = sigP(r); }); groupSignals(rows); } else sigC(rows);
@@ -416,7 +419,7 @@ function prepare(kind: 'p' | 'c', rows: Row[], seenKey: string) {
   rows.forEach((r) => {
     r.sig.sort((a, b) => b.l - a.l);
     r.lvl = r.sig.reduce((m, s) => Math.max(m, s.l), 0);
-    r.mine = matchMine(r);
+    r.mine = followed(r);
     r.fresh = !!seen && !!r.pub && r.pub > seen;
   });
 }
@@ -533,7 +536,7 @@ function renderSetup() {
     return;
   }
   if (!CAN_MANAGE) {
-    box.innerHTML = SOURCE_URL || CONFIG_ERR ? '' : '<div class="pl-empty">Urednik grupe još nije podesio izvor podataka. Do tada možeš da uvezeš fajl izvezen sa Portala (dole).</div>';
+    box.innerHTML = SOURCE_URL || CONFIG_ERR ? '' : '<div class="pl-empty">Urednik grupe još nije podesio izvor podataka.</div>';
     return;
   }
   box.innerHTML = `<div class="pl-setup">
@@ -571,7 +574,7 @@ const stOf = (d: Dataset, r: Row) => (d.kind === 'p' ? r.st : r.cst);
 function filtered(d: Dataset, f: Filters = F) {
   const q = norm(f.q);
   return d.rows
-    .filter((r) => (!f.mine || r.mine)
+    .filter((r) => (!f.mine || !canNarrow(d) || r.mine || (d.fromFile && r.terr))
       && (!q || norm(`${r.name} ${r.buyer} ${r.supplier} ${r.cpv}`).includes(q))
       && (f.sig === 'any' || (f.sig === 'some' ? r.lvl > 0 : f.sig === 'hi' ? r.lvl === 3 : f.sig === 'new' ? r.fresh : f.sig === 'exe' ? isExempt(r) : r.sig.some((s) => s.k === f.sig)))
       && (!f.st || String(stOf(d, r)) === f.st))
@@ -618,8 +621,15 @@ function renderAnalysis() {
   $<HTMLInputElement>('#fq').value = F.q;
   $<HTMLSelectElement>('#fs').value = F.sig;
   $<HTMLSelectElement>('#fst').value = F.st;
-  $<HTMLInputElement>('#fm').checked = F.mine;
+  renderMineToggle(d);
   renderResults();
+}
+
+// Shown only when it narrows something: followed buyers, or the territory in an imported file.
+function renderMineToggle(d: Dataset | null) {
+  $('#fm-l').hidden = !d || !canNarrow(d);
+  $('#fm-t').textContent = d?.fromFile ? 'Samo teritorija i naručioci koje pratim' : 'Samo naručioci koje pratim';
+  $<HTMLInputElement>('#fm').checked = F.mine;
 }
 
 // Totals, the two breakdowns and the table, all over the rows that pass the filters.
@@ -719,7 +729,7 @@ function renderDeadlines() {
   const now = new Date();
   // The same rows as the procedures overview, so its search and filters narrow the deadlines too.
   UP = d ? filtered(d, FP).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
-  const narrowed = !!d && (!!FP.q.trim() || FP.sig !== 'any' || !!FP.st);
+  const narrowed = !!d && (!!FP.q.trim() || FP.sig !== 'any' || !!FP.st || (FP.mine && canNarrow(d)));
   $('#pl-dflt').textContent = narrowed ? 'Prikazani su samo postupci koji odgovaraju pretrazi i filterima postupaka sa Pregleda.' : '';
   $('#pl-icsall').hidden = !UP.length;
   if (!UP.length) { box.innerHTML = `<div class="pl-empty">${!d ? 'Još nema podataka.' : narrowed ? 'Nijedan rok koji dolazi ne odgovara filterima sa Pregleda.' : 'Nema rokova koji tek dolaze.'}</div>`; return; }
@@ -764,7 +774,8 @@ function bindChips() {
 function prefsChanged() {
   savePrefs();
   renderChips();
-  [SOURCE, CONTRACTS, FILE].forEach((d) => d?.rows.forEach((r) => { r.mine = matchMine(r); }));
+  [SOURCE, CONTRACTS, FILE].forEach((d) => d?.rows.forEach((r) => { r.mine = followed(r); }));
+  renderMineToggle(current());
   renderResults();
   renderDeadlines();
 }
@@ -836,7 +847,7 @@ flt.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'fs') F.sig = el.value;
   else if (el.id === 'fst') F.st = el.value;
-  else if (el.id === 'fm') { FP.mine = FC.mine = P.onlyMine = el.checked; savePrefs(); }
+  else if (el.id === 'fm') { FP.mine = FC.mine = P.onlyFollowed = el.checked; savePrefs(); }
   else return;
   refilter();
 }, opts);
@@ -911,6 +922,7 @@ async function handleFile(f: File | undefined) {
     }
     if (!raw.length) throw new Error('Fajl ne sadrži redove. Ovde rade JSON i XML izvoz sa Portala.');
     const { kind, rows } = normalize(raw);
+    rows.forEach((r) => { r.terr = inTerritory(r); });
     prepare(kind, rows, 'fajl');
     FILE = { kind, rows, meta: {}, label: f.name, fromFile: true };
     F = kind === 'c' ? FC : FP;
@@ -972,6 +984,8 @@ async function start() {
   renderChips();
   gen();
   CONFIG_ERR = await loadConfig();
+  // Importing a portal export is for the app's editors; the file stays in their browser either way.
+  $('#pl-import').hidden = !CAN_MANAGE;
   await reloadSource();
 }
 
