@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Pod lupom</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f6fe0"/>
+      <stop offset="1" stop-color="#3b1fa3"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.32" cy="0.28" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <!-- lens -->
+  <circle cx="226" cy="226" r="116" fill="#ffffff" fill-opacity=".12" stroke="#ffffff" stroke-width="34"/>
+  <!-- handle -->
+  <path d="M314 314 L392 392" stroke="#ffffff" stroke-width="54" stroke-linecap="round"/>
+  <!-- pulse: what the app looks for in the data -->
+  <path d="M150 238 H186 L206 186 L236 282 L256 222 H302" fill="none" stroke="#ffffff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- risk signal -->
+  <circle cx="236" cy="282" r="21" fill="#ff5b3a" stroke="#ffffff" stroke-width="8"/>
+</svg>
