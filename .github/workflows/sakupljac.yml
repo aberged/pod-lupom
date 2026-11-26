@@ -1,0 +1,62 @@
+name: Sakupljač nabavki
+
+on:
+  schedule:
+    # Svaki dan u 05:17 UTC (06:17 zimi, 07:17 leti po beogradskom vremenu).
+    # GitHub zna da zakasni sa zakazanim pokretanjima i do sat vremena.
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  sakupi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sakupljac/package-lock.json
+
+      - name: Instaliraj zavisnosti
+        working-directory: sakupljac
+        run: npm ci
+
+      - name: Instaliraj Chromium
+        working-directory: sakupljac
+        run: npx playwright install --with-deps chromium
+
+      - name: Preuzmi podatke sa Portala javnih nabavki
+        working-directory: sakupljac
+        env:
+          # Podesi u Settings → Secrets and variables → Actions → Variables.
+          SAKUPLJAC_KONTAKT: ${{ vars.SAKUPLJAC_KONTAKT }}
+          PAGES_URL: ${{ vars.PAGES_URL }}
+        run: node sakupi.mjs
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  objavi:
+    needs: sakupi
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

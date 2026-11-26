@@ -1,0 +1,12 @@
+{
+  "dana": 120,
+  "pauzaIzmeduTeritorijaSekundi": 8,
+  "teritorije": [
+    {
+      "slug": "novi-sad",
+      "naziv": "Novi Sad",
+      "oblast": "RS123",
+      "mesta": ["Novi Sad", "Petrovaradin", "Sremska Kamenica", "Futog", "Veternik", "Kać", "Kisač", "Čenej", "Rumenka", "Stepanovićevo", "Begeč", "Budisava", "Kovilj", "Bukovac", "Ledinci"]
+    }
+  ]
+}

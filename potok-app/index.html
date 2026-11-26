@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="/src/style.css">
+  <title>Pod lupom</title>
+</head>
+<body>
+  <div id="pl">
+    <header class="pl-top">
+      <div class="pl-brand">
+        <svg width="34" height="34" viewBox="0 0 46 46" aria-hidden="true"><circle cx="19" cy="19" r="13" fill="none" stroke="currentColor" stroke-width="4"/><path d="M29 29l11 11" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M13 21h3l2-5 3 9 2-4h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/></svg>
+        <div>
+          <h1>Pod lupom</h1>
+          <p class="pl-meta" id="pl-meta">Učitavam…</p>
+        </div>
+      </div>
+      <nav class="pl-tabs" aria-label="Prikazi">
+        <button type="button" data-view="pregled">Pregled</button>
+        <button type="button" data-view="rokovi">Rokovi</button>
+        <button type="button" data-view="pretraga">Pretraga</button>
+        <button type="button" data-view="reaguj">Reaguj</button>
+        <button type="button" data-view="vodic">Vodič</button>
+      </nav>
+    </header>
+
+    <section class="pl-view" id="v-pregled">
+      <div id="pl-setup"></div>
+      <div id="pl-ares"></div>
+      <details class="pl-import">
+        <summary>Uvezi fajl izvezen sa Portala</summary>
+        <div class="pl-drop" id="pl-drop">
+          <p>Prevuci JSON, XML, XLSX ili CSV izvoz tabele <b>Postupci</b> ili <b>Ugovori</b>. Fajl se obrađuje samo u tvom pregledaču i zamenjuje prikaz dok ga ne ukloniš.</p>
+          <label class="pl-btn" for="pl-file">Izaberi fajl</label>
+          <input type="file" id="pl-file" accept=".json,.xml,.xlsx,.xls,.csv,.txt" hidden>
+          <p class="pl-hint" id="pl-drophint"></p>
+        </div>
+      </details>
+    </section>
+
+    <section class="pl-view" id="v-rokovi">
+      <div class="pl-head">
+        <div>
+          <h2>Rokovi koji dolaze</h2>
+          <p class="pl-hint">Rok za ponude i poslednji dan za zahtev za zaštitu prava na dokumentaciju (3 dana pre roka, čl. 214 ZJN).</p>
+        </div>
+        <button class="pl-btn" id="pl-icsall" type="button" hidden>Sve u kalendar (.ics)</button>
+      </div>
+      <div id="pl-dlist"></div>
+    </section>
+
+    <section class="pl-view" id="v-pretraga">
+      <div class="pl-head">
+        <div>
+          <h2 id="pl-ptitle">Pretrage na Portalu</h2>
+          <p class="pl-hint">Svaki link otvara zvanični Portal sa već podešenim filterom.</p>
+        </div>
+        <label class="pl-f" for="pl-per">Period
+          <select id="pl-per">
+            <option value="30">Poslednjih 30 dana</option>
+            <option value="90">Poslednjih 90 dana</option>
+            <option value="y">Ova godina</option>
+            <option value="365">Poslednjih 12 meseci</option>
+          </select>
+        </label>
+      </div>
+      <div class="pl-tg">
+        <div>
+          <label class="pl-f" for="kw-in">Moja MZ, ulice, lokacije</label>
+          <div class="pl-chips" id="kw"><input id="kw-in" type="text" placeholder="npr. Liman, Dunavski park…" autocomplete="off"></div>
+        </div>
+        <div>
+          <label class="pl-f" for="buyers-in">Naručioci koje pratim</label>
+          <div class="pl-chips" id="buyers"><input id="buyers-in" type="text" placeholder="npr. Vodovod i kanalizacija Novi Sad…" autocomplete="off"></div>
+        </div>
+      </div>
+      <div class="pl-cards" id="pl-cards"></div>
+    </section>
+
+    <section class="pl-view" id="v-reaguj">
+      <div class="pl-steps">
+        <div>
+          <h2>Kako reagovati</h2>
+          <p class="pl-hint">Signal nije dokaz nepravilnosti. Prvo proveri dokumentaciju, pa traži informacije, pa tek onda prijavi.</p>
+          <ol>
+            <li><b>Proveri na Portalu.</b> Odluka o pokretanju, konkursna dokumentacija, pitanja ponuđača i izmene. Kod pregovaračkog postupka bez objave pogledaj osnov iz čl. 61 ZJN.</li>
+            <li><b>Traži dokumenta od naručioca.</b> Zahtev za pristup informacijama od javnog značaja. Rok za odgovor je 15 dana, a žalba ide Povereniku.</li>
+            <li><b>Obavesti Kancelariju za javne nabavke.</b> Monitoring i na osnovu obaveštenja fizičkog lica (čl. 180 ZJN), ako je podnosilac poznat. Kancelarija može da podnese zahtev za zaštitu prava u javnom interesu (čl. 211 ZJN).</li>
+            <li><b>Pazi na rokove.</b> Zahtev za zaštitu prava na dokumentaciju najkasnije 3 dana pre roka za ponude, a na odluku o dodeli u roku od 10 dana od objave (čl. 214 ZJN).</li>
+            <li><b>Uključi zajednicu.</b> Odbornička pitanja, zbor, lokalni mediji; za sukob interesa Agencija za sprečavanje korupcije, za budžet Državna revizorska institucija.</li>
+          </ol>
+        </div>
+        <form class="pl-gen" id="pl-gen" autocomplete="on">
+          <h3>Napiši dopis</h3>
+          <div class="pl-g2">
+            <label class="pl-f">Vrsta dopisa
+              <select id="tpl"><option value="info">Zahtev za pristup informacijama (naručiocu)</option><option value="kjn">Obaveštenje Kancelariji za javne nabavke</option><option value="odb">Pitanje za odbornike / zbor</option></select></label>
+            <label class="pl-f">Naručilac<input type="text" id="g-buyer"></label>
+            <label class="pl-f">Predmet nabavke<input type="text" id="g-name"></label>
+            <label class="pl-f">Ref. broj / ID na Portalu<input type="text" id="g-ref"></label>
+          </div>
+          <label class="pl-f">Šta si uočio/la<textarea id="g-sig" rows="3"></textarea></label>
+          <fieldset id="g-docs"><legend class="pl-f">Dokumenta koja tražiš</legend><div class="pl-docs"></div></fieldset>
+          <div class="pl-g2">
+            <label class="pl-f">Ime i prezime<input type="text" id="g-me" autocomplete="name"></label>
+            <label class="pl-f">Adresa<input type="text" id="g-adr" autocomplete="street-address"></label>
+            <label class="pl-f">E-pošta<input type="email" id="g-mail" autocomplete="email"></label>
+            <label class="pl-f">Mesto<input type="text" id="g-city"></label>
+          </div>
+          <label class="pl-f">Tekst dopisa<textarea id="g-out" rows="14" class="pl-out"></textarea></label>
+          <div class="pl-row"><button class="pl-btn" type="button" id="g-copy">Kopiraj tekst</button><button class="pl-ghost" type="button" id="g-dl">Preuzmi .txt</button></div>
+          <p class="pl-hint" id="g-note"></p>
+        </form>
+      </div>
+    </section>
+
+    <section class="pl-view" id="v-vodic">
+      <h2>Šta znače signali</h2>
+      <p class="pl-hint">Računaju se samo iz polja koja Portal objavljuje. Poziv da se pogleda pažljivije, ne presuda.</p>
+      <div class="pl-scroll"><table class="pl-table pl-guide" id="pl-gtab"><thead><tr><th>Signal</th><th>Šta se proverava</th><th>Zašto je važno</th><th>Propis</th></tr></thead><tbody></tbody></table></div>
+      <div class="pl-two">
+        <div>
+          <h3>Pragovi</h3>
+          <ul>
+            <li>Zakon se ne primenjuje ispod 1.000.000 din (dobra i usluge) i 3.000.000 din (radovi), čl. 27.</li>
+            <li>Minimalni rok u otvorenom postupku: 35 dana iznad evropskih pragova, 25 ispod, 15 za radove ispod 30 mil. din, 10 za dobra i usluge ispod 10 mil. din; −5 dana za elektronsko podnošenje; hitnost ne ispod 15 dana (čl. 52).</li>
+            <li>Evropski pragovi 2024–2025: 25.897.730 din (dobra i usluge, lokalni naručioci), 648.966.653 din (radovi).</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Odakle su podaci</h3>
+          <ul>
+            <li>Sakupljač jednom dnevno otvara javnu pretragu „Postupci“ na Portalu javnih nabavki i preuzima njen JSON izvoz. To nisu zvanični otvoreni podaci; uvek proveri na Portalu.</li>
+            <li>Broj ponuda, cene po stavkama i izvršenje ugovora nisu u tim podacima.</li>
+            <li>Dani roka računaju se od datuma objave; zakon ih računa od slanja na objavljivanje (obično 0–1 dan razlike).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <div class="pl-ov" id="pl-ov" hidden><div class="pl-sheet" role="dialog" aria-modal="true" aria-labelledby="pl-dtitle" id="pl-sheet"></div></div>
+    <div class="pl-toast" id="pl-toast" role="status" aria-live="polite"></div>
+  </div>
+  <script src="/src/main.ts" type="module"></script>
+</body>
+</html>
