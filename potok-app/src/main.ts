@@ -308,7 +308,12 @@ function sigC(rows: Row[]) {
 let CONFIG_DATA: PotokConfigData = {};
 let CONFIG_REV = 0;
 let CAN_MANAGE = false;
-let SOURCE_URL = '';
+// Only members may read the app's config, so guests and non-members fall back
+// to the source built into index.html (`data-izvor`).
+const DEFAULT_URL = ($('#pl').dataset.izvor || '').trim();
+let CONFIG_URL = ''; // the source saved in the config, '' when unset or unreadable
+let CONFIG_ERR = '';
+let SOURCE_URL = ''; // the source in use: CONFIG_URL || DEFAULT_URL
 let SOURCE: Dataset | null = null; // from the collector
 let FILE: Dataset | null = null; // a file the viewer dropped in
 let VIEW: Row[] = [];
@@ -341,13 +346,15 @@ function prepare(kind: 'p' | 'c', rows: Row[], seenKey: string) {
 /* ---------- config and source ---------- */
 type PlConf = { url?: string };
 async function loadConfig() {
+  SOURCE_URL = DEFAULT_URL;
   try {
     const reply = await window.potok.getConfig();
-    if (!reply.ok) return reply.message ?? reply.error;
+    if (!reply.ok) return reply.error === 'not_a_member' && DEFAULT_URL ? '' : reply.message ?? reply.error;
     CONFIG_DATA = reply.config?.data ?? {};
     CONFIG_REV = reply.config?.revision ?? 0;
     CAN_MANAGE = reply.manage;
-    SOURCE_URL = ((CONFIG_DATA.podLupom as PlConf | undefined)?.url || '').trim();
+    CONFIG_URL = ((CONFIG_DATA.podLupom as PlConf | undefined)?.url || '').trim();
+    SOURCE_URL = CONFIG_URL || DEFAULT_URL;
     return '';
   } catch (err) {
     return String(err);
@@ -361,7 +368,7 @@ async function saveSource(url: string) {
   if (!reply.ok) { toast(reply.message ?? `Čuvanje nije uspelo (${reply.error})`); return false; }
   CONFIG_DATA = reply.config.data;
   CONFIG_REV = reply.config.revision;
-  SOURCE_URL = url;
+  CONFIG_URL = SOURCE_URL = url;
   return true;
 }
 
@@ -403,11 +410,12 @@ function renderMeta() {
 function renderSetup() {
   const box = $('#pl-setup');
   if (SOURCE_URL && !SETUP_OPEN) {
-    box.innerHTML = CAN_MANAGE ? '<div class="pl-row" style="margin:0 0 10px;justify-content:flex-end"><button class="pl-ghost" type="button" id="pl-change">Promeni izvor podataka</button></div>' : '';
+    const differs = CONFIG_URL && CONFIG_URL !== DEFAULT_URL;
+    box.innerHTML = CAN_MANAGE ? `<div class="pl-row" style="margin:0 0 10px;justify-content:flex-end;align-items:center">${differs ? `<span class="pl-hint" style="flex:1">Gosti i nečlanovi grupe ne vide ovo podešavanje, pa za njih važi adresa ugrađena u aplikaciju: ${DEFAULT_URL ? `<code>${esc(DEFAULT_URL)}</code>` : 'nema je'}. Menja se u <code>data-izvor</code> u index.html i novim build-om.</span>` : ''}<button class="pl-ghost" type="button" id="pl-change">Promeni izvor podataka</button></div>` : '';
     return;
   }
   if (!CAN_MANAGE) {
-    box.innerHTML = SOURCE_URL ? '' : '<div class="pl-empty">Urednik grupe još nije podesio izvor podataka. Do tada možeš da uvezeš fajl izvezen sa Portala (dole).</div>';
+    box.innerHTML = SOURCE_URL || CONFIG_ERR ? '' : '<div class="pl-empty">Urednik grupe još nije podesio izvor podataka. Do tada možeš da uvezeš fajl izvezen sa Portala (dole).</div>';
     return;
   }
   box.innerHTML = `<div class="pl-setup">
@@ -465,7 +473,10 @@ function renderAnalysis() {
   const box = $('#pl-ares');
   const d = current();
   renderMeta();
-  if (!d) { if (!SOURCE_URL) box.innerHTML = ''; return; }
+  if (!d) {
+    if (!SOURCE_URL) box.innerHTML = CONFIG_ERR ? `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(CONFIG_ERR)}</div>` : '';
+    return;
+  }
   VIEW = filtered(d);
   const isP = d.kind === 'p', all = d.rows.filter((r) => !F.mine || r.mine);
   const hi = all.filter((r) => r.lvl === 3).length, mid = all.filter((r) => r.lvl === 2).length, fresh = all.filter((r) => r.fresh).length;
@@ -851,8 +862,7 @@ async function start() {
   renderChips('kw');
   renderChips('buyers');
   gen();
-  const err = await loadConfig();
-  if (err) $('#pl-ares').innerHTML = `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(err)}</div>`;
+  CONFIG_ERR = await loadConfig();
   await reloadSource();
 }
 

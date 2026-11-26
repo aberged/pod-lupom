@@ -23,13 +23,15 @@ Ovo je privremeno rešenje dok Kancelarija za javne nabavke ne objavi zvanični 
 
 ### Potok
 
+Pre build-a upiši adresu svog `data/<teritorija>.json` u `data-izvor` na elementu `<div id="pl">` u `potok-app/index.html`. Podešavanje aplikacije u Potoku čitaju samo članovi grupe, pa gosti bez naloga i nečlanovi javne grupe vide podatke sa te ugrađene adrese.
+
 ```sh
 cd potok-app
 npm install
 npm run build      # dist/potok-build.html
 ```
 
-U Potoku: **Uredi grupu → Opis → Opis je aplikacija (API) → Otpremi ZIP**, izaberi `dist/potok-build.html` i sačuvaj. Zatim otvori grupu kao urednik, u polje **Adresa** upiši adresu Pages sajta, klikni **Učitaj teritorije** i izaberi teritoriju. Izvor važi za sve članove grupe.
+U Potoku: **Uredi grupu → Opis → Opis je aplikacija (API) → Otpremi ZIP**, izaberi `dist/potok-build.html` i sačuvaj. Ugrađena adresa odmah radi za sve. Urednik može da izabere drugi izvor za članove grupe: otvori grupu, klikne **Promeni izvor podataka**, u polje **Adresa** upiše adresu Pages sajta, klikne **Učitaj teritorije** i izabere teritoriju. Za goste i nečlanove i dalje važi ugrađena adresa, dok se ne promeni u `index.html` i ne otpremi novi build.
 
 Lokalno: `npm run dev`, pa u podešavanju upiši `http://localhost:5173/test/` (lažni podaci iz `public/test/`).
 

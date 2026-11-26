@@ -59,7 +59,7 @@ Kršenje ovih pravila obično prolazi `npm run dev`, pa i `npm run build`, a apl
 
 Pod lupom: građanski pregled javnih nabavki. Čita JSON koji sakupljač (`../sakupljac`) objavljuje na GitHub Pages i prikazuje signale rizika, rokove, linkove ka Portalu javnih nabavki i nacrte dopisa.
 
-- Izvor podataka je u konfiguraciji aplikacije: `config.data.podLupom = {url}`, adresa jednog `data/<slug>.json`. Postavlja ga urednik (`saveConfig`), a čitaju svi (`getConfig`).
+- Izvor podataka je u konfiguraciji aplikacije: `config.data.podLupom = {url}`, adresa jednog `data/<slug>.json`. Postavlja ga urednik (`saveConfig`). `getConfig` radi samo za članove grupe: gost i nečlan dobijaju `not_a_member`, pa za njih važi adresa iz `data-izvor` na `#pl` u `index.html`. Ona važi i za članove dok konfiguracija nema adresu.
 - Aplikacija ne upisuje vrednosti i ne pokreće procese.
 - Ključne reči, praćeni naručioci, period i podaci za dopise stoje u `localStorage` (`podlupom.potok.v1`), samo za tog gledaoca.
 - Oblik fajla: `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, url, ukupnoNaPortalu, zastarelo, greska}, rows: [polja tabele „Postupci“ sa Portala]}`.
