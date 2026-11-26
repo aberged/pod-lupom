@@ -61,6 +61,7 @@ Pod lupom: građanski pregled javnih nabavki. Čita JSON koji sakupljač (`../sa
 
 - Izvor podataka je u konfiguraciji aplikacije: `config.data.podLupom = {url}`, adresa jednog `data/<slug>.json`. Postavlja ga urednik (`saveConfig`). `getConfig` radi samo za članove grupe: gost i nečlan dobijaju `not_a_member`, pa za njih važi adresa iz `data-izvor` na `#pl` u `index.html`. Ona važi i za članove dok konfiguracija nema adresu.
 - Aplikacija ne upisuje vrednosti i ne pokreće procese.
-- Ključne reči, praćeni naručioci, period i podaci za dopise stoje u `localStorage` (`podlupom.potok.v1`), samo za tog gledaoca.
+- Praćeni naručioci, filter „Samo teritorija i moji naručioci“ i podaci za dopise stoje u `localStorage` (`podlupom.potok.v1`), samo za tog gledaoca.
+- Pretraga i filteri na Pregledu (`F`) važe za sve iz istih redova (`filtered`): zbirne vrednosti, „Najveći naručioci“, „Vrste postupaka“, tabelu i karticu „Rokovi“.
 - Oblik fajla: `{meta: {slug, naziv, oblast, mesta[], od, preuzeto, url, ukupnoNaPortalu, zastarelo, greska}, rows: [polja tabele „Postupci“ sa Portala]}`.
 - U dev-u `public/test/data/` služi kao lažni izvor: u podešavanju upiši `http://localhost:5173/test/`.

@@ -30,7 +30,7 @@ type Meta = {
 };
 type Dataset = { kind: 'p' | 'c'; rows: Row[]; meta: Meta; label: string; fromFile: boolean };
 type IndexEntry = { slug: string; naziv: string; file: string; count: number; preuzeto: string | null; ok: boolean };
-type Prefs = { kw: string[]; buyers: string[]; per: string; onlyMine: boolean; me: Record<string, string>; seen: Record<string, string> };
+type Prefs = { buyers: string[]; onlyMine: boolean; me: Record<string, string>; seen: Record<string, string> };
 
 /* ---------- helpers ---------- */
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -97,7 +97,7 @@ function saveFile(name: string, text: string, type = 'text/plain') {
 
 /* ---------- preferences (this browser only) ---------- */
 const LS = 'podlupom.potok.v1';
-let P: Prefs = { kw: [], buyers: [], per: '90', onlyMine: true, me: {}, seen: {} };
+let P: Prefs = { buyers: [], onlyMine: true, me: {}, seen: {} };
 try { P = { ...P, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { /* storage may be unavailable */ }
 const savePrefs = () => { try { localStorage.setItem(LS, JSON.stringify(P)); } catch { /* ignore */ } };
 
@@ -469,24 +469,42 @@ function bars(list: [string, number, number][], fmt: (v: number, c: number) => s
 }
 const cell = (label: string, html: string, cls = '') => `<td data-l="${esc(label)}"${cls ? ` class="${cls}"` : ''}>${html}</td>`;
 
+// The frame of the overview: banner and filters, redrawn when the dataset changes.
 function renderAnalysis() {
-  const box = $('#pl-ares');
   const d = current();
   renderMeta();
+  const m = SOURCE?.meta;
+  $('#pl-banner').innerHTML = !d ? ''
+    : d.fromFile ? `<div class="pl-banner"><span><b>${esc(d.label)}</b> · uvezen fajl, vidiš ga samo ti</span><button class="pl-ghost" type="button" id="pl-clr">Vrati podatke sakupljača</button></div>`
+      : m?.zastarelo ? `<div class="pl-banner warn">Poslednje preuzimanje nije uspelo (${esc(m.greska || 'nepoznata greška')}), pa su prikazani podaci od ${esc(m.preuzeto ? dt(new Date(m.preuzeto)) : '—')}.</div>` : '';
+  $('#pl-flt').hidden = !d;
   if (!d) {
-    if (!SOURCE_URL) box.innerHTML = CONFIG_ERR ? `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(CONFIG_ERR)}</div>` : '';
+    if (!SOURCE_URL) $('#pl-ares').innerHTML = CONFIG_ERR ? `<div class="pl-banner err">Podešavanje aplikacije nije učitano: ${esc(CONFIG_ERR)}</div>` : '';
     return;
   }
-  VIEW = filtered(d);
-  const isP = d.kind === 'p', all = d.rows.filter((r) => !F.mine || r.mine);
-  const hi = all.filter((r) => r.lvl === 3).length, mid = all.filter((r) => r.lvl === 2).length, fresh = all.filter((r) => r.fresh).length;
-  const now = Date.now(), soon = all.filter((r) => r.deadline && r.deadline.getTime() >= now && r.deadline.getTime() - now < 14 * DAY).length;
-  const sum = all.reduce((a, r) => a + ((isP ? r.value : r.final || r.value) || 0), 0);
   const present = new Set(d.rows.flatMap((r) => r.sig.map((s) => s.k)));
+  if (!['any', 'new', 'some', 'hi'].includes(F.sig) && !present.has(F.sig)) F.sig = 'any';
+  if (d.kind !== 'p') F.st = '';
+  $('#fs').innerHTML = `<option value="any">Svi redovi</option><option value="new">Novo od prošle posete</option><option value="some">Bilo koji signal</option><option value="hi">Samo ozbiljni</option>${Object.entries(SIGLAB).filter(([k]) => present.has(k)).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}`;
+  $('#fst-l').hidden = d.kind !== 'p';
+  $<HTMLInputElement>('#fq').value = F.q;
+  $<HTMLSelectElement>('#fs').value = F.sig;
+  $<HTMLSelectElement>('#fst').value = F.st;
+  $<HTMLInputElement>('#fm').checked = F.mine;
+  renderResults();
+}
+
+// Totals, the two breakdowns and the table, all over the rows that pass the filters.
+function renderResults() {
+  const box = $('#pl-ares');
+  const d = current();
+  if (!d) return;
+  VIEW = filtered(d);
+  const isP = d.kind === 'p';
+  const hi = VIEW.filter((r) => r.lvl === 3).length, mid = VIEW.filter((r) => r.lvl === 2).length, fresh = VIEW.filter((r) => r.fresh).length;
+  const now = Date.now(), soon = VIEW.filter((r) => r.deadline && r.deadline.getTime() >= now && r.deadline.getTime() - now < 14 * DAY).length;
+  const sum = VIEW.reduce((a, r) => a + ((isP ? r.value : r.final || r.value) || 0), 0);
   const m = SOURCE?.meta;
-  const banner = d.fromFile
-    ? `<div class="pl-banner"><span><b>${esc(d.label)}</b> · uvezen fajl, vidiš ga samo ti</span><button class="pl-ghost" type="button" id="pl-clr">Vrati podatke sakupljača</button></div>`
-    : m?.zastarelo ? `<div class="pl-banner warn">Poslednje preuzimanje nije uspelo (${esc(m.greska || 'nepoznata greška')}), pa su prikazani podaci od ${esc(m.preuzeto ? dt(new Date(m.preuzeto)) : '—')}.</div>` : '';
   const head = isP
     ? '<th>Signali</th><th>Naručilac</th><th>Nabavka</th><th>Postupak</th><th class="n">Proc. vrednost</th><th>Objava</th><th>Rok</th><th>Status</th>'
     : '<th>Signali</th><th>Naručilac</th><th>Predmet</th><th>Dobavljač</th><th class="n">Ugovoreno</th><th class="n">Sa izmenama</th><th>Zaključen</th>';
@@ -499,9 +517,9 @@ function renderAnalysis() {
       : cell('Dobavljač', esc(lat(r.supplier))) + cell('Ugovoreno', esc(din(r.value)), 'n') + cell('Sa izmenama', esc(din(r.final)), 'n') + cell('Zaključen', esc(dd(r.cdate)), 'd');
     return `<tr data-i="${i}" tabindex="0">${common}${rest}</tr>`;
   };
-  box.innerHTML = `${banner}
+  box.innerHTML = `
   <div class="pl-kpis">
-    <div class="pl-kpi"><b>${nf.format(all.length)}</b><span>${isP ? 'postupaka' : 'ugovora'}${F.mine && places().length ? ' na teritoriji' : ''}</span></div>
+    <div class="pl-kpi"><b>${nf.format(VIEW.length)}</b><span>${isP ? 'postupaka' : 'ugovora'}${VIEW.length < d.rows.length ? ` od ${nf.format(d.rows.length)}` : ''}</span></div>
     <div class="pl-kpi"><b>${big(sum)}</b><span>${isP ? 'procenjena vrednost (din)' : 'vrednost sa izmenama (din)'}</span></div>
     <div class="pl-kpi r"><b>${nf.format(hi)}</b><span>sa ozbiljnim signalom</span></div>
     <div class="pl-kpi o"><b>${nf.format(mid)}</b><span>sa signalom za proveru</span></div>
@@ -509,22 +527,13 @@ function renderAnalysis() {
     ${fresh ? `<div class="pl-kpi"><b>${nf.format(fresh)}</b><span>novo od tvoje prošle posete</span></div>` : ''}
   </div>
   <div class="pl-two">
-    <div><h3>Najveći naručioci</h3>${bars(top(all, (r) => shortB(r.buyer), (r) => (isP ? r.value : r.final || r.value) || 0), (v, c) => `${big(v)} · ${c}`)}</div>
-    <div><h3>${isP ? 'Vrste postupaka' : 'Najveći dobavljači'}</h3>${isP ? bars(top(all, (r) => PT[r.pt ?? 0] || lat(r.ptxt) || 'Nepoznato', () => 1), (v) => `${v}`) : bars(top(all, (r) => lat(r.supplier).slice(0, 60), (r) => r.final || r.value || 0), (v, c) => `${big(v)} · ${c}`)}</div>
-  </div>
-  <div class="pl-filters">
-    <label class="pl-f">Pretraga (latinica ili ćirilica)<input type="search" id="fq" value="${esc(F.q)}" placeholder="naziv, naručilac, CPV…"></label>
-    <label class="pl-f">Signal<select id="fs"><option value="any">Svi redovi</option><option value="new">Novo od prošle posete</option><option value="some">Bilo koji signal</option><option value="hi">Samo ozbiljni</option>${Object.entries(SIGLAB).filter(([k]) => present.has(k)).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
-    ${isP ? `<label class="pl-f">Status<select id="fst"><option value="">Svi statusi</option>${Object.entries(ST).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>` : ''}
-    <label class="pl-chk"><input type="checkbox" id="fm"${F.mine ? ' checked' : ''}> Samo teritorija i moji naručioci</label>
+    <div><h3>Najveći naručioci</h3>${bars(top(VIEW, (r) => shortB(r.buyer), (r) => (isP ? r.value : r.final || r.value) || 0), (v, c) => `${big(v)} · ${c}`)}</div>
+    <div><h3>${isP ? 'Vrste postupaka' : 'Najveći dobavljači'}</h3>${isP ? bars(top(VIEW, (r) => PT[r.pt ?? 0] || lat(r.ptxt) || 'Nepoznato', () => 1), (v) => `${v}`) : bars(top(VIEW, (r) => lat(r.supplier).slice(0, 60), (r) => r.final || r.value || 0), (v, c) => `${big(v)} · ${c}`)}</div>
   </div>
   <p class="pl-hint">${nf.format(VIEW.length)} prikazano${m?.ukupnoNaPortalu != null && !d.fromFile ? ` · na Portalu u trenutku preuzimanja: ${nf.format(m.ukupnoNaPortalu)}` : ''}</p>
   ${VIEW.length
     ? `<div class="pl-scroll"><table class="pl-table pl-stack"><thead><tr>${head}</tr></thead><tbody>${VIEW.slice(0, SHOW).map(rowHtml).join('')}</tbody></table></div>${VIEW.length > SHOW ? `<div class="pl-more"><button class="pl-ghost" type="button" id="pl-more">Prikaži još ${Math.min(100, VIEW.length - SHOW)}</button></div>` : ''}`
     : '<div class="pl-empty">Nijedan red ne odgovara filterima.</div>'}`;
-  $<HTMLSelectElement>('#fs').value = F.sig;
-  const st = document.querySelector<HTMLSelectElement>('#fst');
-  if (st) st.value = F.st;
 }
 
 function openDetail(r: Row) {
@@ -570,9 +579,12 @@ function renderDeadlines() {
   const box = $('#pl-dlist');
   const d = current();
   const now = new Date();
-  UP = d && d.kind === 'p' ? d.rows.filter((r) => r.deadline && r.deadline > now && (!F.mine || r.mine) && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
+  // The same rows as the overview, so its search and filters narrow the deadlines too.
+  UP = d && d.kind === 'p' ? filtered(d).filter((r) => r.deadline && r.deadline > now && ![5, 6, 8, 9].includes(r.st ?? 0)).sort((a, b) => a.deadline!.getTime() - b.deadline!.getTime()) : [];
+  const narrowed = !!d && (!!F.q.trim() || F.sig !== 'any' || !!F.st);
+  $('#pl-dflt').textContent = narrowed ? 'Prikazani su samo postupci koji odgovaraju pretrazi i filterima sa Pregleda.' : '';
   $('#pl-icsall').hidden = !UP.length;
-  if (!UP.length) { box.innerHTML = `<div class="pl-empty">${d ? 'Nema rokova koji tek dolaze.' : 'Još nema podataka.'}</div>`; return; }
+  if (!UP.length) { box.innerHTML = `<div class="pl-empty">${!d ? 'Još nema podataka.' : narrowed ? 'Nijedan rok koji dolazi ne odgovara filterima sa Pregleda.' : 'Nema rokova koji tek dolaze.'}</div>`; return; }
   box.innerHTML = UP.slice(0, 150).map((r, i) => {
     const z = new Date(r.deadline!);
     z.setDate(z.getDate() - 3);
@@ -583,88 +595,39 @@ function renderDeadlines() {
   }).join('');
 }
 
-/* ---------- portal links ---------- */
-type Cond = unknown[];
-const flink = (page: string, f: Cond | null) => PORTAL + page + (f ? '?initFilter=' + encodeURIComponent(JSON.stringify(f)) : '');
-const orC = (field: string, terms: (string | number)[], op = 'contains'): Cond => (terms.length === 1
-  ? [field, op, terms[0]]
-  : terms.slice(1).reduce<Cond>((a, t) => [...a, 'or', [field, op, t]], [[field, op, terms[0]]]));
-const andC = (...conds: (Cond | null)[]): Cond => {
-  const cs = conds.filter((c): c is Cond => !!c);
-  return cs.length === 1 ? cs[0] : cs.reduce<Cond>((a, c, i) => (i ? [...a, 'and', c] : [c]), []);
-};
-const since = () => {
-  const d = new Date();
-  if (P.per === 'y') return `${d.getFullYear()}-01-01`;
-  d.setDate(d.getDate() - Number(P.per));
-  return iso(d);
-};
-const perTxt = () => ({ 30: 'poslednjih 30 dana', 90: 'poslednjih 90 dana', y: 'ova godina', 365: 'poslednjih 12 meseci' } as Record<string, string>)[P.per];
-
-function renderChips(id: 'kw' | 'buyers') {
-  const box = $('#' + id), inp = box.querySelector('input')!;
+/* ---------- followed buyers ---------- */
+function renderChips() {
+  const box = $('#buyers'), inp = box.querySelector('input')!;
   box.querySelectorAll('.pl-chip').forEach((c) => c.remove());
-  P[id].forEach((v, i) => {
+  P.buyers.forEach((v, i) => {
     const c = document.createElement('span');
     c.className = 'pl-chip';
     c.innerHTML = '<span></span><button type="button" aria-label="Ukloni">×</button>';
     c.firstElementChild!.textContent = v;
-    c.lastElementChild!.addEventListener('click', () => { P[id].splice(i, 1); prefsChanged(); });
+    c.lastElementChild!.addEventListener('click', () => { P.buyers.splice(i, 1); prefsChanged(); });
     box.insertBefore(c, inp);
   });
 }
-function bindChips(id: 'kw' | 'buyers') {
-  const inp = $<HTMLInputElement>(`#${id}-in`);
+function bindChips() {
+  const inp = $<HTMLInputElement>('#buyers-in');
   const add = () => {
     const v = inp.value.replace(/,$/, '').trim();
-    if (v && !P[id].some((x) => norm(x) === norm(v))) P[id].push(v);
+    if (v && !P.buyers.some((x) => norm(x) === norm(v))) P.buyers.push(v);
     inp.value = '';
     prefsChanged();
   };
   inp.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(); }
-    else if (e.key === 'Backspace' && !inp.value && P[id].length) { P[id].pop(); prefsChanged(); }
+    else if (e.key === 'Backspace' && !inp.value && P.buyers.length) { P.buyers.pop(); prefsChanged(); }
   }, potok.eventListenerOptions);
   inp.addEventListener('blur', () => { if (inp.value.trim()) add(); }, potok.eventListenerOptions);
 }
 
-function renderCards() {
-  const pl = places();
-  const pc = pl.length ? orC('BusinessEntityName', pl.flatMap((p) => [`${p}, PIB`, `${p} , PIB`])) : null;
-  const from = since(), today = iso(new Date());
-  const pt = pl.length ? (pl.length > 3 ? `${pl.slice(0, 2).join(', ')} i još ${pl.length - 2} mesta` : pl.join(', ')) : 'cela Srbija';
-  const obl = SOURCE?.meta.oblast || '';
-  $('#pl-ptitle').textContent = SOURCE?.meta.naziv ? `Pretrage na Portalu: ${SOURCE.meta.naziv}` : 'Pretrage na Portalu';
-  type Card = { t: string; d: string; f: Cond | null; x: string; hi?: boolean; k?: string; extra?: [string, string][] };
-  const cards: Card[] = [
-    { t: 'Otvoreno sada', d: 'Nabavke kojima rok za ponude još traje.', f: andC(pc, ['TenderStatusId', '=', 2], ['SubmissionDeadline', '>=', today]), x: `Sedište: ${pt} · status objavljen · rok od danas` },
-    { t: 'Novo u periodu', d: 'Sve nabavke objavljene u izabranom periodu.', f: andC(pc, ['NoticePublishDate', '>=', from]), x: `Sedište: ${pt} · ${perTxt()}` },
-    { t: 'Bez javnog poziva', hi: true, d: 'Pregovarački postupak bez objavljivanja, dozvoljen samo izuzetno (čl. 61 ZJN).', f: andC(pc, ['ProcedureTypeId', '=', 6], ['NoticePublishDate', '>=', from]), x: `Sedište: ${pt} · ${perTxt()}` },
-    { t: 'Lokalna samouprava', d: 'Gradske i opštinske uprave, službe i uprave za investicije.', f: andC(pc, orC('BusinessEntityName', ['uprav', 'opštin', 'grada']), ['NoticePublishDate', '>=', from]), x: `Naziv sadrži „uprav“, „opštin“ ili „grada“ · ${perTxt()}` },
-    { t: 'Komunalna preduzeća', d: 'Voda, grejanje, čistoća, parking, prevoz.', f: andC(pc, ['BusinessEntityName', 'contains', 'komunaln'], ['NoticePublishDate', '>=', from]), x: `Naziv sadrži „komunaln“ · ${perTxt()}` },
-    { t: 'Mesne zajednice kao naručioci', d: 'U nekim gradovima MZ nisu samostalni naručioci, pa lista može biti prazna.', f: andC(pc, ['BusinessEntityName', 'contains', 'mesna zajednica']), x: `Sedište: ${pt} · svi periodi` },
-    P.kw.length
-      ? { t: 'Pominje moju MZ ili ulicu', hi: true, d: 'Nabavke u čijem nazivu se pominju tvoje lokacije.', f: andC(pc, orC('Name', P.kw), ['NoticePublishDate', '>=', from]), x: `Naziv sadrži: ${P.kw.join(', ')} · ${perTxt()}` }
-      : { t: 'Pominje moju MZ ili ulicu', d: 'Dodaj gore naziv mesne zajednice, ulica, parkova ili škola.', f: null, x: 'Još nema ključnih reči' },
-    { t: 'Zaustavljene zbog zahteva za zaštitu prava', d: 'Odluku donosi Republička komisija.', f: andC(pc, ['TenderStatusId', '=', 4]), x: `Sedište: ${pt} · status suspendovan` },
-    { t: 'Obustavljene, poništene, odustanak', d: 'Ponovljena obustavljanja mogu da otvore put pregovaračkom postupku.', f: andC(pc, orC('TenderStatusId', [5, 8, 9], '='), ['NoticePublishDate', '>=', from]), x: `Sedište: ${pt} · ${perTxt()}` },
-    { t: 'Velike nabavke', d: 'Procenjena vrednost od 50 miliona dinara naviše.', f: andC(pc, ['EstimatedValue', '>=', 50000000], ['NoticePublishDate', '>=', from]), x: `Sedište: ${pt} · ≥ 50 mil. din · ${perTxt()}` },
-  ];
-  if (obl) cards.push({ t: 'Cela oblast (NSTJ)', d: 'Otvorene nabavke prema mestu izvršenja, bez obzira na sedište naručioca.', f: andC(['Nuts', 'contains', obl], ['TenderStatusId', '=', 2], ['SubmissionDeadline', '>=', today]), x: `NSTJ ${obl} · rok od danas` });
-  P.buyers.forEach((b) => cards.push({ t: b, k: 'Naručilac koji pratiš', d: 'Postupci, odluke o dodeli i ugovori ovog naručioca.', f: andC(pc, ['BusinessEntityName', 'contains', b]), x: `Naziv sadrži „${b}“ · odluke i ugovori bez filtera sedišta`, extra: [['Odluke o dodeli', flink('odluke-o-dodeli-ugovora', ['OfficialName', 'contains', b])], ['Ugovori', flink('ugovori', ['OfficialName', 'contains', b])]] }));
-  $('#pl-cards').innerHTML = cards.map((c) => {
-    const url = c.f ? flink('postupci-svi', c.f) : '';
-    return `<article class="pl-card${c.hi ? ' hi' : ''}">${c.k ? `<span class="pl-k">${esc(c.k)}</span>` : ''}<h3>${esc(c.t)}</h3><p>${esc(c.d)}</p><p class="flt">${esc(c.x)}</p><div class="acts">${url ? `<a class="pl-btn" href="${esc(url)}" target="_blank" rel="noopener">Otvori na Portalu ↗</a><button class="pl-ghost" type="button" data-copy="${esc(url)}">Kopiraj link</button>` : ''}${(c.extra || []).map(([n, u]) => `<a class="pl-ghost" href="${esc(u)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join('')}</div></article>`;
-  }).join('');
-}
-
 function prefsChanged() {
   savePrefs();
-  renderChips('kw');
-  renderChips('buyers');
-  renderCards();
+  renderChips();
   [SOURCE, FILE].forEach((d) => d?.rows.forEach((r) => { r.mine = matchMine(r); }));
-  renderAnalysis();
+  renderResults();
   renderDeadlines();
 }
 
@@ -718,34 +681,34 @@ $('.pl-tabs').addEventListener('click', (e) => {
   if (b) show(b.dataset.view!);
 }, opts);
 
-const ares = $('#pl-ares');
+// The filters stay in the page, so typing keeps focus; only the results below are redrawn.
+const flt = $('#pl-flt');
+const refilter = () => { SHOW = 100; renderResults(); renderDeadlines(); };
 let searchTimer = 0;
-ares.addEventListener('input', (e) => {
+flt.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id !== 'fq') return;
   F.q = el.value;
   window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => {
-    SHOW = 100;
-    renderAnalysis();
-    const q = $<HTMLInputElement>('#fq');
-    q.focus();
-    q.setSelectionRange(q.value.length, q.value.length);
-  }, 250);
+  searchTimer = window.setTimeout(refilter, 250);
 }, opts);
-ares.addEventListener('change', (e) => {
+flt.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'fs') F.sig = el.value;
   else if (el.id === 'fst') F.st = el.value;
-  else if (el.id === 'fm') { F.mine = el.checked; P.onlyMine = el.checked; savePrefs(); renderDeadlines(); }
+  else if (el.id === 'fm') { F.mine = el.checked; P.onlyMine = el.checked; savePrefs(); }
   else return;
-  SHOW = 100;
-  renderAnalysis();
+  refilter();
 }, opts);
+$('#fst').innerHTML = `<option value="">Svi statusi</option>${Object.entries(ST).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}`;
+$('#pl-banner').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).id === 'pl-clr') { FILE = null; renderAnalysis(); renderDeadlines(); }
+}, opts);
+
+const ares = $('#pl-ares');
 ares.addEventListener('click', (e) => {
   const el = e.target as HTMLElement;
-  if (el.id === 'pl-more') { SHOW += 100; renderAnalysis(); return; }
-  if (el.id === 'pl-clr') { FILE = null; renderAnalysis(); renderDeadlines(); return; }
+  if (el.id === 'pl-more') { SHOW += 100; renderResults(); return; }
   const tr = el.closest<HTMLTableRowElement>('tr[data-i]');
   if (tr) openDetail(VIEW[Number(tr.dataset.i)]);
 }, opts);
@@ -823,14 +786,7 @@ $('#pl-dlist').addEventListener('click', (e) => {
 }, opts);
 $('#pl-icsall').addEventListener('click', () => saveFile('rokovi-nabavke.ics', ics(UP), 'text/calendar'), opts);
 
-$('#pl-cards').addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-copy]');
-  if (b) void copy(b.dataset.copy!);
-}, opts);
-$<HTMLSelectElement>('#pl-per').value = P.per;
-$('#pl-per').addEventListener('change', (e) => { P.per = (e.target as HTMLSelectElement).value; savePrefs(); renderCards(); }, opts);
-bindChips('kw');
-bindChips('buyers');
+bindChips();
 
 $('.pl-docs').innerHTML = DOCS.map((d, i) => `<label class="pl-chk"><input type="checkbox" value="${esc(d)}"${i === 1 || i === 4 ? ' checked' : ''}> ${esc(d)}</label>`).join('');
 (['g-me', 'g-adr', 'g-mail', 'g-city'] as const).forEach((id) => {
@@ -852,15 +808,13 @@ async function reloadSource() {
   $('#pl-meta').textContent = 'Učitavam podatke…';
   await loadSource();
   renderSetup();
-  renderCards();
   renderAnalysis();
   renderDeadlines();
 }
 
 async function start() {
   show(viewName);
-  renderChips('kw');
-  renderChips('buyers');
+  renderChips();
   gen();
   CONFIG_ERR = await loadConfig();
   await reloadSource();

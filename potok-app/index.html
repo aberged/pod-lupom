@@ -20,7 +20,6 @@
       <nav class="pl-tabs" aria-label="Prikazi">
         <button type="button" data-view="pregled">Pregled</button>
         <button type="button" data-view="rokovi">Rokovi</button>
-        <button type="button" data-view="pretraga">Pretraga</button>
         <button type="button" data-view="reaguj">Reaguj</button>
         <button type="button" data-view="vodic">Vodič</button>
       </nav>
@@ -28,6 +27,17 @@
 
     <section class="pl-view" id="v-pregled">
       <div id="pl-setup"></div>
+      <div id="pl-banner"></div>
+      <div class="pl-fbox" id="pl-flt" hidden>
+        <div class="pl-filters">
+          <label class="pl-f">Pretraga (latinica ili ćirilica)<input type="search" id="fq" placeholder="naziv, naručilac, CPV…" autocomplete="off"></label>
+          <label class="pl-f">Signal<select id="fs"></select></label>
+          <label class="pl-f" id="fst-l">Status<select id="fst"></select></label>
+          <label class="pl-chk"><input type="checkbox" id="fm"> Samo teritorija i moji naručioci</label>
+        </div>
+        <label class="pl-f" for="buyers-in">Naručioci koje pratim</label>
+        <div class="pl-chips" id="buyers"><input id="buyers-in" type="text" placeholder="npr. Vodovod i kanalizacija Novi Sad…" autocomplete="off"></div>
+      </div>
       <div id="pl-ares"></div>
       <details class="pl-import">
         <summary>Uvezi fajl izvezen sa Portala</summary>
@@ -45,38 +55,11 @@
         <div>
           <h2>Rokovi koji dolaze</h2>
           <p class="pl-hint">Rok za ponude i poslednji dan za zahtev za zaštitu prava na dokumentaciju (3 dana pre roka, čl. 214 ZJN).</p>
+          <p class="pl-hint" id="pl-dflt"></p>
         </div>
         <button class="pl-btn" id="pl-icsall" type="button" hidden>Sve u kalendar (.ics)</button>
       </div>
       <div id="pl-dlist"></div>
-    </section>
-
-    <section class="pl-view" id="v-pretraga">
-      <div class="pl-head">
-        <div>
-          <h2 id="pl-ptitle">Pretrage na Portalu</h2>
-          <p class="pl-hint">Svaki link otvara zvanični Portal sa već podešenim filterom.</p>
-        </div>
-        <label class="pl-f" for="pl-per">Period
-          <select id="pl-per">
-            <option value="30">Poslednjih 30 dana</option>
-            <option value="90">Poslednjih 90 dana</option>
-            <option value="y">Ova godina</option>
-            <option value="365">Poslednjih 12 meseci</option>
-          </select>
-        </label>
-      </div>
-      <div class="pl-tg">
-        <div>
-          <label class="pl-f" for="kw-in">Moja MZ, ulice, lokacije</label>
-          <div class="pl-chips" id="kw"><input id="kw-in" type="text" placeholder="npr. Liman, Dunavski park…" autocomplete="off"></div>
-        </div>
-        <div>
-          <label class="pl-f" for="buyers-in">Naručioci koje pratim</label>
-          <div class="pl-chips" id="buyers"><input id="buyers-in" type="text" placeholder="npr. Vodovod i kanalizacija Novi Sad…" autocomplete="off"></div>
-        </div>
-      </div>
-      <div class="pl-cards" id="pl-cards"></div>
     </section>
 
     <section class="pl-view" id="v-reaguj">
