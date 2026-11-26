@@ -118,7 +118,8 @@ async function previous(file) {
   if (!PAGES_URL) return null;
   for (let i = 1; ; i++) {
     try {
-      const res = await fetch(`${PAGES_URL}data/${file}`, { headers: { 'cache-control': 'no-cache' } });
+      // Pages' CDN keeps files up to 10 minutes and ignores no-cache from the client; a new query is a new key.
+      const res = await fetch(`${PAGES_URL}data/${file}?v=${Date.now()}`, { headers: { 'cache-control': 'no-cache' } });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
