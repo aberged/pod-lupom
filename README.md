@@ -11,9 +11,9 @@ Ovo je privremeno rešenje dok Kancelarija za javne nabavke ne objavi zvanični 
 
 1. Napravi **javni** repozitorijum na GitHub-u (npr. `pod-lupom`) i u njega postavi sadržaj ovog foldera.
 2. **Settings → Pages → Build and deployment → Source: GitHub Actions.**
-3. **Settings → Secrets and variables → Actions → Variables:**
-   - `SAKUPLJAC_KONTAKT`: tvoja e-pošta. Šalje se portalu u zaglavlju `From`, da bi mogli da te kontaktiraju pre nego što blokiraju saobraćaj.
-   - `PAGES_URL` (nije obavezno): adresa sajta, ako nije `https://<ime>.github.io/<repo>/`.
+3. **Settings → Secrets and variables → Actions:**
+   - **Secrets** → `SAKUPLJAC_KONTAKT`: tvoja e-pošta. Šalje se portalu u zaglavlju `From`, da bi mogli da te kontaktiraju pre nego što blokiraju saobraćaj. Mora da bude secret, a ne variable: logovi javnog repozitorijuma su javni, a variable se u njima ne skrivaju.
+   - **Variables** → `PAGES_URL` (nije obavezno): adresa sajta, ako nije `https://<ime>.github.io/<repo>/`.
 4. **Actions → Sakupljač nabavki → Run workflow.** U logu treba da piše `novi-sad: sačuvano N postupaka (json-izvoz)` i `novi-sad: sačuvano N ugovora`. Prvo pokretanje traje desetak minuta, jer jednom popunjava istoriju ugovora. Posle toga je spisak na `https://<ime>.github.io/pod-lupom/data/index.json`.
 5. Teritorije se dodaju u `sakupljac/config.json`:
    ```json

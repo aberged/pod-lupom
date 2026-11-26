@@ -40,8 +40,9 @@ jobs:
       - name: Preuzmi podatke sa Portala javnih nabavki
         working-directory: sakupljac
         env:
-          # Podesi u Settings → Secrets and variables → Actions → Variables.
-          SAKUPLJAC_KONTAKT: ${{ vars.SAKUPLJAC_KONTAKT }}
+          # Settings → Secrets and variables → Actions. Kontakt je secret, pa ga
+          # GitHub u javnom logu zamenjuje sa ***; PAGES_URL je obična variable.
+          SAKUPLJAC_KONTAKT: ${{ secrets.SAKUPLJAC_KONTAKT }}
           PAGES_URL: ${{ vars.PAGES_URL }}
         run: node sakupi.mjs
 
